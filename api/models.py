@@ -27,10 +27,25 @@ from sqlalchemy.orm import declarative_base, sessionmaker
 
 load_dotenv()
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///data/citizens.db")
-# Render gives postgres:// URLs; SQLAlchemy needs postgresql://
-if DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+def normalize_database_url(url: str) -> str:
+    """Use the installed psycopg2 driver for plain PostgreSQL URLs.
+
+    Render gives postgresql:// (or postgres://) connection strings.
+    SQLAlchemy reads a plain postgresql:// URL as the psycopg v3
+    driver, which this project does not install; it ships
+    psycopg2-binary. Rewrite plain URLs to postgresql+psycopg2://.
+    URLs that already name a driver, and SQLite URLs, pass through.
+    """
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg2://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
+
+
+DATABASE_URL = normalize_database_url(
+    os.getenv("DATABASE_URL", "sqlite:///data/citizens.db")
+)
 
 engine = create_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine)
