@@ -1,0 +1,362 @@
+[
+  {
+    "id": "appointments_en_cancel_change",
+    "path": "appointments/en/cancel_change.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "en",
+    "doc_type": "cancel_change",
+    "title": "Cancelling or Changing an Appointment"
+  },
+  {
+    "id": "appointments_en_how_to_book",
+    "path": "appointments/en/how_to_book.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "en",
+    "doc_type": "how_to_book",
+    "title": "How to Book an Appointment"
+  },
+  {
+    "id": "appointments_en_office_info",
+    "path": "appointments/en/office_info.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "en",
+    "doc_type": "office_info",
+    "title": "Office Locations and Information — India"
+  },
+  {
+    "id": "appointments_en_working_hours",
+    "path": "appointments/en/working_hours.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "en",
+    "doc_type": "working_hours",
+    "title": "Working Hours, Public Holidays, and Peak Times"
+  },
+  {
+    "id": "appointments_hi_cancel_change",
+    "path": "appointments/hi/cancel_change.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "hi",
+    "doc_type": "cancel_change",
+    "title": "अपॉइंटमेंट रद्द करना या बदलना"
+  },
+  {
+    "id": "appointments_hi_how_to_book",
+    "path": "appointments/hi/how_to_book.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "hi",
+    "doc_type": "how_to_book",
+    "title": "अपॉइंटमेंट कैसे लें"
+  },
+  {
+    "id": "appointments_hi_office_info",
+    "path": "appointments/hi/office_info.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "hi",
+    "doc_type": "office_info",
+    "title": "कार्यालय केंद्र और जानकारी — भारत"
+  },
+  {
+    "id": "appointments_hi_working_hours",
+    "path": "appointments/hi/working_hours.md",
+    "category": "appointments",
+    "category_label": "Appointments",
+    "language": "hi",
+    "doc_type": "working_hours",
+    "title": "कार्यालय समय, सार्वजनिक छुट्टियाँ और भीड़ वाले समय"
+  },
+  {
+    "id": "civil_registry_en_application_process",
+    "path": "civil_registry/en/civil_registry_application_process.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "en",
+    "doc_type": "application_process",
+    "title": "Application Process — Civil Registry Services"
+  },
+  {
+    "id": "civil_registry_en_faq",
+    "path": "civil_registry/en/civil_registry_faq.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "en",
+    "doc_type": "faq",
+    "title": "FAQ — Civil Registry Services"
+  },
+  {
+    "id": "civil_registry_en_fees",
+    "path": "civil_registry/en/civil_registry_fees.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "en",
+    "doc_type": "fees",
+    "title": "Fees — Civil Registry Services"
+  },
+  {
+    "id": "civil_registry_en_required_documents",
+    "path": "civil_registry/en/civil_registry_required_documents.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "en",
+    "doc_type": "required_documents",
+    "title": "Required Documents — Civil Registry Services"
+  },
+  {
+    "id": "civil_registry_hi_application_process",
+    "path": "civil_registry/hi/application_process.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "hi",
+    "doc_type": "application_process",
+    "title": "आवेदन प्रक्रिया — नागरिक पंजीकरण सेवाएँ"
+  },
+  {
+    "id": "civil_registry_hi_faq",
+    "path": "civil_registry/hi/faq.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "hi",
+    "doc_type": "faq",
+    "title": "सामान्य प्रश्न — नागरिक पंजीकरण सेवाएँ"
+  },
+  {
+    "id": "civil_registry_hi_fees",
+    "path": "civil_registry/hi/fees.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "hi",
+    "doc_type": "fees",
+    "title": "शुल्क — नागरिक पंजीकरण सेवाएँ"
+  },
+  {
+    "id": "civil_registry_hi_required_documents",
+    "path": "civil_registry/hi/required_documents.md",
+    "category": "civil_registry",
+    "category_label": "Civil Registration",
+    "language": "hi",
+    "doc_type": "required_documents",
+    "title": "आवश्यक दस्तावेज़ — नागरिक पंजीकरण सेवाएँ"
+  },
+  {
+    "id": "drivers_license_en_application_process",
+    "path": "drivers_license/en/driver_license_application_process.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "en",
+    "doc_type": "application_process",
+    "title": "Application Process — Driving Licence"
+  },
+  {
+    "id": "drivers_license_en_faq",
+    "path": "drivers_license/en/driver_license_faq.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "en",
+    "doc_type": "faq",
+    "title": "FAQ — Driving Licence"
+  },
+  {
+    "id": "drivers_license_en_fees",
+    "path": "drivers_license/en/driver_license_fees.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "en",
+    "doc_type": "fees",
+    "title": "Fees — Driving Licence"
+  },
+  {
+    "id": "drivers_license_en_required_documents",
+    "path": "drivers_license/en/driver_license_required_documents.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "en",
+    "doc_type": "required_documents",
+    "title": "Required Documents — Driving Licence"
+  },
+  {
+    "id": "drivers_license_hi_application_process",
+    "path": "drivers_license/hi/application_process.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "hi",
+    "doc_type": "application_process",
+    "title": "आवेदन प्रक्रिया — ड्राइविंग लाइसेंस"
+  },
+  {
+    "id": "drivers_license_hi_faq",
+    "path": "drivers_license/hi/faq.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "hi",
+    "doc_type": "faq",
+    "title": "सामान्य प्रश्न — ड्राइविंग लाइसेंस"
+  },
+  {
+    "id": "drivers_license_hi_fees",
+    "path": "drivers_license/hi/fees.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "hi",
+    "doc_type": "fees",
+    "title": "शुल्क — ड्राइविंग लाइसेंस"
+  },
+  {
+    "id": "drivers_license_hi_required_documents",
+    "path": "drivers_license/hi/required_documents.md",
+    "category": "drivers_license",
+    "category_label": "Driving Licence",
+    "language": "hi",
+    "doc_type": "required_documents",
+    "title": "आवश्यक दस्तावेज़ — ड्राइविंग लाइसेंस"
+  },
+  {
+    "id": "general_en_appeal_rights",
+    "path": "general/en/general_appeal_rights.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "en",
+    "doc_type": "appeal_rights",
+    "title": "Appeal Rights"
+  },
+  {
+    "id": "general_en_complaint_process",
+    "path": "general/en/general_complaint_process.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "en",
+    "doc_type": "complaint_process",
+    "title": "Complaint Process"
+  },
+  {
+    "id": "general_en_contact",
+    "path": "general/en/general_contact.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "en",
+    "doc_type": "contact",
+    "title": "Contact"
+  },
+  {
+    "id": "general_en_data_protection",
+    "path": "general/en/general_data_protection.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "en",
+    "doc_type": "data_protection",
+    "title": "Data Protection"
+  },
+  {
+    "id": "general_hi_appeal_rights",
+    "path": "general/hi/appeal_rights.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "hi",
+    "doc_type": "appeal_rights",
+    "title": "अपील अधिकार"
+  },
+  {
+    "id": "general_hi_complaint_process",
+    "path": "general/hi/complaint_process.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "hi",
+    "doc_type": "complaint_process",
+    "title": "शिकायत प्रक्रिया"
+  },
+  {
+    "id": "general_hi_contact",
+    "path": "general/hi/contact.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "hi",
+    "doc_type": "contact",
+    "title": "संपर्क"
+  },
+  {
+    "id": "general_hi_data_protection",
+    "path": "general/hi/data_protection.md",
+    "category": "general",
+    "category_label": "General Information",
+    "language": "hi",
+    "doc_type": "data_protection",
+    "title": "डेटा सुरक्षा"
+  },
+  {
+    "id": "passport_en_application_process",
+    "path": "passport/en/application_process.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "en",
+    "doc_type": "application_process",
+    "title": "Passport Application Process"
+  },
+  {
+    "id": "passport_en_faq",
+    "path": "passport/en/faq.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "en",
+    "doc_type": "faq",
+    "title": "Passport Frequently Asked Questions"
+  },
+  {
+    "id": "passport_en_fees",
+    "path": "passport/en/fees.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "en",
+    "doc_type": "fees",
+    "title": "Passport Fees and Charges"
+  },
+  {
+    "id": "passport_en_required_documents",
+    "path": "passport/en/required_documents.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "en",
+    "doc_type": "required_documents",
+    "title": "Required Documents for Passport Application"
+  },
+  {
+    "id": "passport_hi_application_process",
+    "path": "passport/hi/application_process.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "hi",
+    "doc_type": "application_process",
+    "title": "पासपोर्ट आवेदन की प्रक्रिया"
+  },
+  {
+    "id": "passport_hi_faq",
+    "path": "passport/hi/faq.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "hi",
+    "doc_type": "faq",
+    "title": "पासपोर्ट के सामान्य प्रश्न"
+  },
+  {
+    "id": "passport_hi_fees",
+    "path": "passport/hi/fees.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "hi",
+    "doc_type": "fees",
+    "title": "पासपोर्ट शुल्क और चार्ज"
+  },
+  {
+    "id": "passport_hi_required_documents",
+    "path": "passport/hi/required_documents.md",
+    "category": "passport",
+    "category_label": "Passport",
+    "language": "hi",
+    "doc_type": "required_documents",
+    "title": "पासपोर्ट आवेदन के लिए आवश्यक दस्तावेज़"
+  }
+]

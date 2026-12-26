@@ -1,0 +1,187 @@
+"""
+Deploy agent configuration to ElevenLabs platform via API.
+
+Configures a single multilingual agent with Indian English as primary
+language and Hindi as secondary language preset. Automatic language
+detection enabled. Custom LLM endpoint routes to our LangGraph proxy.
+When Custom LLM is unreachable, ElevenLabs falls back to its default LLM
+(Level 2 graceful degradation via backup_llm_config).
+
+Usage:
+    python -m agent.deploy                  # Deploy multilingual agent
+    python -m agent.deploy --version v1.0   # Deploy specific prompt version
+    python -m agent.deploy --dry-run        # Preview without deploying
+"""
+
+# Author: Praveen Kumar Jayswal
+
+import argparse
+import sys
+
+from elevenlabs.client import ElevenLabs
+from elevenlabs.types import (
+    AgentConfig as ELAgentConfig,
+    ConversationalConfig,
+    TtsConversationalConfigOutput,
+)
+
+from agent.config import AgentConfig
+from agent.logging_config import get_logger
+from agent.prompts.loader import load_system_prompt, get_latest_version, list_versions
+
+logger = get_logger(__name__)
+
+# First messages per language (Indian English primary, Hindi secondary)
+FIRST_MESSAGES = {
+    "en": "Namaste, welcome to SevaSarthi Citizen Services. How can I help you today?",
+    "hi": "नमस्ते, सेवाार्थी नागरिक सेवाओं में आपका स्वागत है। आज आपकी कैसे मदद कर सकता हूँ?",
+}
+
+
+# Author: Praveen Kumar Jayswal — build ElevenLabs agent config (en primary, hi preset)
+def build_agent_config(version: str, custom_llm_url: str | None = None) -> dict:
+    """Build the ElevenLabs multilingual agent update payload.
+
+    Primary language is Indian English (en). Hindi (hi) is added as a
+    secondary language preset. Language detection system tool enables
+    automatic switching.
+
+    Args:
+        version: Prompt version (e.g., "v1.0")
+        custom_llm_url: Public URL for our Custom LLM proxy (e.g. ngrok URL).
+                        If set, ElevenLabs sends requests to our LangGraph server
+                        instead of using its native LLM.
+
+    Returns:
+        Dict with conversation_config and name for the update call.
+    """
+    system_prompt_en = load_system_prompt(language="en", version=version)
+
+    # System tools — platform-native, executed by ElevenLabs (not LangGraph)
+    from agent.tools.schemas import get_system_tool_configs
+    system_tools = get_system_tool_configs()
+
+    # Base agent LLM: Custom LLM when URL is configured, GPT-4o otherwise.
+    # Workflow subagent nodes (Collect Identity, Auth Retry) override to
+    # GPT-4o via dashboard — they handle auth credential collection.
+    # Authenticated Service node inherits Custom LLM for LangGraph intelligence.
+    prompt_config = {
+        "prompt": system_prompt_en,
+        "temperature": 0.7,
+        "max_tokens": 5000,
+        "tools": system_tools,
+    }
+
+    if custom_llm_url:
+        prompt_config["llm"] = "custom_llm"
+        prompt_config["custom_llm"] = {
+            "url": custom_llm_url,
+            "model": "langgraph-citizen-agent",
+        }
+    else:
+        prompt_config["llm"] = "gpt-4o"
+
+    # Timeout message when max duration is reached
+    MAX_DURATION_MSG_EN = ("The call duration has ended. If you need further assistance, "
+                           "please call again. Have a great day.")
+
+    # Primary config: English
+    conversation_config = ConversationalConfig(
+        agent=ELAgentConfig(
+            prompt=prompt_config,
+            first_message=FIRST_MESSAGES["en"],
+            language="en",
+            max_conversation_duration_message=MAX_DURATION_MSG_EN,
+        ),
+        tts=TtsConversationalConfigOutput(
+            model_id="eleven_flash_v2_5",
+        ),
+        # Turn and silence settings for natural phone conversation
+        turn={
+            "turn_timeout": 15.0,              # Wait 15s for user to speak before prompting
+            "silence_end_call_timeout": 30.0,   # End call after 30s silence
+            "turn_eagerness": "patient",        # Don't interrupt — government service, be patient
+        },
+        # Max conversation duration: 10 minutes (600s)
+        conversation={
+            "max_duration_seconds": 600,
+        },
+        # Hindi language preset — dict format to avoid Input/Output type mismatch
+        language_presets={
+            "hi": {
+                "overrides": {
+                    "agent": {
+                        "first_message": FIRST_MESSAGES["hi"],
+                    },
+                },
+            },
+        },
+    )
+
+    return {
+        "conversation_config": conversation_config,
+        "name": f"SevaSarthi - Citizen Services (Multilingual, {version})",
+    }
+
+
+# Author: Praveen Kumar Jayswal — deploy agent configuration to ElevenLabs
+def deploy(version: str | None = None, dry_run: bool = False) -> None:
+    """Deploy multilingual agent configuration to ElevenLabs.
+
+    Args:
+        version: Prompt version. Uses latest if not specified.
+        dry_run: If True, preview config without deploying.
+    """
+    if version is None:
+        version = get_latest_version()
+
+    config = AgentConfig()
+    errors = config.validate()
+    if errors:
+        logger.error(f"Config validation failed: {', '.join(errors)}")
+        sys.exit(1)
+
+    custom_llm_url = config.custom_llm_url or None
+    payload = build_agent_config(version=version, custom_llm_url=custom_llm_url)
+
+    logger.info(f"Agent: {payload['name']}")
+    logger.info(f"Prompt version: {version}")
+    logger.info(f"Primary language: EN | Additional: HI")
+    logger.info(f"Language detection: enabled")
+    if custom_llm_url:
+        logger.info(f"Custom LLM: {custom_llm_url}")
+        logger.info(f"Backup LLM: default (Level 2 fallback)")
+    else:
+        logger.info(f"Custom LLM: not configured (using ElevenLabs native LLM)")
+
+    if dry_run:
+        logger.info("[DRY RUN] Would deploy the above config. No changes made.")
+        return
+
+    client = ElevenLabs(api_key=config.api_key)
+
+    # Workflow is configured via dashboard (tool node requires dashboard-based
+    # webhook configuration that deploy script can't replicate without tool_id).
+    # Deploy script only updates conversation_config — workflow is preserved.
+
+    agent = client.conversational_ai.agents.update(
+        agent_id=config.agent_id,
+        name=payload["name"],
+        conversation_config=payload["conversation_config"],
+    )
+
+    logger.info(f"Deployed successfully. Agent ID: {agent.agent_id}")
+
+
+# Author: Praveen Kumar Jayswal — CLI entry point for deploy script
+def main():
+    parser = argparse.ArgumentParser(description="Deploy multilingual agent to ElevenLabs")
+    parser.add_argument("--version", default=None, help=f"Prompt version. Available: {list_versions()}")
+    parser.add_argument("--dry-run", action="store_true", help="Preview without deploying")
+    args = parser.parse_args()
+
+    deploy(version=args.version, dry_run=args.dry_run)
+
+
+if __name__ == "__main__":
+    main()
