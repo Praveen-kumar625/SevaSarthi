@@ -9,17 +9,17 @@ from langchain_core.messages import AIMessage
 
 from agent.state import AgentState
 from agent.logging_config import get_logger
-from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken
+from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken, api_base, trusted_headers
 
 logger = get_logger(__name__)
 
-API_BASE = "http://localhost:8080"
+API_BASE = api_base()
 
 
 def _fetch_appointments(citizen_id: int) -> list[dict]:
     """Call government API for citizen's appointments."""
     try:
-        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", timeout=5.0)
+        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", headers=trusted_headers(), timeout=5.0)
         if r.status_code == 200:
             return r.json()
         return []

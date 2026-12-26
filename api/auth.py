@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from agent.logging_config import get_logger
-from agent.tools.aadhaar import validate_aadhaar, mask_aadhaar
+from agent.tools.aadhaar import validate_aadhaar
 from agent.tools.app_ref import validate_app_ref
 from api.models import Application, AuthAuditLog, Citizen, get_db
 
@@ -233,7 +233,8 @@ def verify_webhook(
     authenticated subagent), is_error=true on failure (routes to
     retry or human transfer).
     """
-    logger.info(f"Auth webhook attempt | last4={request.aadhaar_last4} | dob={request.date_of_birth} | father={request.father_initial}")
+    # Never log raw last-4 / date of birth / father initial (PII).
+    logger.info("Auth webhook attempt")
 
     # Validate last 4 digits
     last4 = "".join(c for c in request.aadhaar_last4 if c.isdigit())

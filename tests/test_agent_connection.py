@@ -42,10 +42,11 @@ class TestAgentConfig:
         errors = config.validate()
         assert len(errors) == 2
 
-    def test_default_language(self):
-        # Author: Praveen Kumar Jayswal — default language hi
+    def test_default_language(self, monkeypatch):
+        # Indian English is primary; Hindi is the secondary language.
+        monkeypatch.delenv("DEFAULT_LANGUAGE", raising=False)
         config = AgentConfig(api_key="test-key", agent_id="test-agent-id")
-        assert config.default_language == os.getenv("DEFAULT_LANGUAGE", "hi")
+        assert config.default_language == "en"
 
     def test_max_auth_attempts(self):
         config = AgentConfig(api_key="test-key", agent_id="test-agent-id")
@@ -60,10 +61,10 @@ class TestCustomLLMConfig:
             config = AgentConfig(api_key="test", agent_id="test")
             assert config.custom_llm_url == "https://test.ngrok.app"
 
-    def test_custom_llm_url_defaults_empty(self):
-        with patch.dict(os.environ, {}, clear=False):
-            config = AgentConfig(api_key="test", agent_id="test", custom_llm_url="")
-            assert config.custom_llm_url == ""
+    def test_custom_llm_url_defaults_empty(self, monkeypatch):
+        monkeypatch.delenv("CUSTOM_LLM_URL", raising=False)
+        config = AgentConfig(api_key="test", agent_id="test")
+        assert config.custom_llm_url == ""
 
 
 @pytest.mark.skipif(

@@ -32,6 +32,9 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from agent.state import AgentState
 
+# Live-LLM tests need a real key; key-free tests mock the LLM instead.
+HAS_REAL_OPENAI_KEY = bool(os.getenv("OPENAI_API_KEY"))
+
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -67,14 +70,14 @@ PROFILE_SINGLE_APP = {
     "last_name_initial": "S***",
     "citizen_id": 21,
     "gender": "M",
-    "application_ref": "2024-EN-0001",
+    "application_ref": "2024-IN-0021",
     "application_status": "approved",
     "language_preference": "en",
 }
 
 PROFILE_MULTI_APP = {
     "first_name": "Arun",
-    "last_name_initial": "Y***",
+    "last_name_initial": "S***",
     "citizen_id": 1,
     "gender": "M",
     "application_ref": "2024-IN-0001",
@@ -96,7 +99,7 @@ PROFILE_NO_CITIZEN_ID = {
 # 1. INTENT CLASSIFICATION — 10 intents + edge cases
 # ===================================================================
 
-@pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+@pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
 class TestIntentClassification:
     """Verify each intent is correctly classified from English input."""
 
@@ -192,7 +195,7 @@ class TestStatusCheck:
         from agent.nodes.status_check import status_check
         result = status_check(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
         assert "status_check" in result["completed_intents"]
 
     def test_single_app_in_review(self, monkeypatch):
@@ -200,7 +203,7 @@ class TestStatusCheck:
         import agent.nodes.status_check as sc
         monkeypatch.setattr(sc, "_fetch_all_applications", lambda cid: [
             {"application_ref": "REF-1", "service_type": "passport", "status": "in_review",
-             "notes": "Under evaluation.", "office": "Kadikoy Office",
+             "notes": "Under evaluation.", "office": "Passport Seva Kendra, Delhi",
              "last_updated": "2025-03-20", "estimated_completion": "5-10 business days"}
         ])
         from agent.nodes.status_check import status_check
@@ -208,7 +211,7 @@ class TestStatusCheck:
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "review" in msg or "under review" in msg
+        assert "currently under review" in msg
         assert "status_check" in result["completed_intents"]
 
     def test_single_app_approved(self, monkeypatch):
@@ -239,7 +242,7 @@ class TestStatusCheck:
         ))
         msg = result["messages"][-1].content.lower()
         assert "rejected" in msg
-        assert "appeal" in msg or "thirty days" in msg
+        assert "thirty days" in msg
 
     def test_single_app_additional_docs_chains_to_rag(self, monkeypatch):
         """E5: Single app, status=additional_docs_needed → RAG for required docs."""
@@ -254,7 +257,7 @@ class TestStatusCheck:
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "additional documents" in msg or "requires" in msg
+        assert "requires additional documents" in msg
         assert "status_check" in result["completed_intents"]
 
     def test_multiple_apps_lists_all(self, monkeypatch):
@@ -301,7 +304,7 @@ class TestStatusCheck:
             citizen_profile={**PROFILE_SINGLE_APP, "application_status": "pending"},
         ))
         msg = result["messages"][-1].content.lower()
-        assert "pending" in msg or "status" in msg
+        assert "status is pending" in msg
 
     def test_single_app_pending_status(self, monkeypatch):
         """E9: Single app, status=pending → pending message."""
@@ -315,7 +318,7 @@ class TestStatusCheck:
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "pending" in msg or "driver" in msg
+        assert "status is pending" in msg
 
 
 # ===================================================================
@@ -331,9 +334,9 @@ class TestAppointmentBook:
         monkeypatch.setattr(ab, "_book_via_api", lambda *a, **k: (None, "service_unavailable"))
         monkeypatch.setattr(ab, "_fetch_appointments", lambda cid: [])
         monkeypatch.setattr(ab, "_fetch_available_slots", lambda svc: [
-            {"office": "Kadikoy Office", "date": "2026-05-01", "time": "10:00"},
-            {"office": "Kadikoy Office", "date": "2026-05-01", "time": "14:00"},
-            {"office": "Uskudar Office", "date": "2026-05-02", "time": "09:00"},
+            {"office": "Passport Seva Kendra, Delhi", "date": "2026-05-01", "time": "10:00"},
+            {"office": "Passport Seva Kendra, Delhi", "date": "2026-05-01", "time": "14:00"},
+            {"office": "Passport Seva Kendra, Mumbai", "date": "2026-05-02", "time": "09:00"},
         ])
 
     def test_unauthenticated_asks_for_verification(self):
@@ -341,7 +344,7 @@ class TestAppointmentBook:
         from agent.nodes.appointment_book import appointment_book
         result = appointment_book(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
     def test_no_service_type_asks_which_service(self):
         """E2: No service type detected → asks which service."""
@@ -351,7 +354,7 @@ class TestAppointmentBook:
             messages=[HumanMessage(content="I want to book an appointment")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "which service" in msg or "passport" in msg
+        assert "which service would you like" in msg
 
     def test_service_type_detected_offers_slots(self):
         """E3: Service type detected → lists available slots (not completed yet)."""
@@ -362,7 +365,7 @@ class TestAppointmentBook:
         ))
         msg = result["messages"][-1].content.lower()
         assert "option" in msg
-        assert "which" in msg or "prefer" in msg
+        assert "which" in msg
         # Should NOT be completed — waiting for user selection
         assert "appointment_book" not in result.get("completed_intents", [])
 
@@ -371,14 +374,14 @@ class TestAppointmentBook:
         import agent.nodes.appointment_book as ab
         monkeypatch.setattr(ab, "_book_via_api", lambda *a, **k: (
             {"appointment_date": "2026-05-01", "appointment_time": "10:00",
-             "office": "Kadikoy Office"}, None
+             "office": "Passport Seva Kendra, Delhi"}, None
         ))
         from agent.nodes.appointment_book import appointment_book
         result = appointment_book(make_state(
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
             messages=[
                 HumanMessage(content="I want a passport appointment"),
-                AIMessage(content="Here are the available passport slots. Option 1: 2026-05-01 at 10:00, Kadikoy Office. Option 2: 2026-05-01 at 14:00. Which one would you prefer?"),
+                AIMessage(content="Here are the available passport slots. Option 1: 2026-05-01 at 10:00, Passport Seva Kendra, Delhi. Option 2: 2026-05-01 at 14:00. Which one would you prefer?"),
                 HumanMessage(content="The first one"),
             ],
         ))
@@ -399,7 +402,7 @@ class TestAppointmentBook:
             messages=[HumanMessage(content="I want a passport appointment")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "already have" in msg or "confirmed" in msg
+        assert "already have a confirmed" in msg
         assert "appointment_book" in result["completed_intents"]
 
     def test_no_available_slots(self, monkeypatch):
@@ -412,7 +415,7 @@ class TestAppointmentBook:
             messages=[HumanMessage(content="I need a passport appointment")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "no available" in msg or "try again" in msg
+        assert "no available" in msg
 
     def test_service_type_detection_from_context(self):
         """Verify service type is correctly detected from message keywords."""
@@ -441,7 +444,7 @@ class TestAppointmentList:
         from agent.nodes.appointment_list import appointment_list
         result = appointment_list(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
     def test_no_appointments(self):
         """E2: No appointments → informs user."""
@@ -458,15 +461,15 @@ class TestAppointmentList:
         import agent.nodes.appointment_list as al
         monkeypatch.setattr(al, "_fetch_appointments", lambda cid: [
             {"service_type": "passport", "appointment_date": "2026-04-07",
-             "appointment_time": "10:00", "office": "Kadikoy Office", "status": "confirmed"}
+             "appointment_time": "10:00", "office": "Passport Seva Kendra, Delhi", "status": "confirmed"}
         ])
         from agent.nodes.appointment_list import appointment_list
         result = appointment_list(make_state(
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "one appointment" in msg or "passport" in msg
-        assert "april" in msg or "2026" in msg
+        assert "one appointment" in msg
+        assert "april 7th" in msg
 
     def test_multiple_appointments(self, monkeypatch):
         """E4: Multiple appointments → lists all."""
@@ -505,7 +508,7 @@ class TestAppointmentCancel:
         from agent.nodes.appointment_cancel import appointment_cancel
         result = appointment_cancel(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
     def test_no_confirmed_appointments(self):
         """E2: No confirmed appointments → informs user."""
@@ -545,7 +548,7 @@ class TestAppointmentCancel:
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "couldn't cancel" in msg or "could not" in msg
+        assert "couldn't cancel your appointment right now" in msg
 
     def test_multiple_confirmed_user_selects_one(self, monkeypatch):
         """E5: Multiple confirmed + user selects → cancels the selected one."""
@@ -601,7 +604,7 @@ class TestDocumentRequest:
         from agent.nodes.document_request import document_request
         result = document_request(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
     def test_no_doc_type_asks_which_type(self):
         """E2: No document type detected → asks which type."""
@@ -611,7 +614,7 @@ class TestDocumentRequest:
             messages=[HumanMessage(content="I want to request a document")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "which type" in msg or "birth certificate" in msg
+        assert "which type of document" in msg
 
     def test_doc_type_detected_api_success(self, monkeypatch):
         """E3: Document type detected + API success → confirmation with ref."""
@@ -625,7 +628,7 @@ class TestDocumentRequest:
             messages=[HumanMessage(content="I need a birth certificate")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "submitted" in msg or "request" in msg
+        assert "has been submitted" in msg
         assert "doc-2026-abcd" in msg
         assert "3 business days" in msg
         assert "document_request" in result["completed_intents"]
@@ -638,7 +641,7 @@ class TestDocumentRequest:
             messages=[HumanMessage(content="I need a birth certificate")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "try again" in msg.lower() or "फिर कोशिश" in msg
+        assert "wasn't able to process" in msg
 
     def test_document_type_detection_keywords(self):
         """Verify document type detection from message keywords."""
@@ -667,7 +670,7 @@ class TestDocumentStatus:
         from agent.nodes.document_status import document_status
         result = document_status(make_state(citizen_profile=None))
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
     def test_no_document_requests(self):
         """E2: No document requests → informs user."""
@@ -691,7 +694,7 @@ class TestDocumentStatus:
             auth_status="authenticated", citizen_profile=PROFILE_SINGLE_APP,
         ))
         msg = result["messages"][-1].content.lower()
-        assert "birth_certificate" in msg or "doc-2026-0001" in msg
+        assert "doc-2026-0001" in msg
         assert "ready" in msg
 
     def test_multiple_document_requests(self, monkeypatch):
@@ -717,7 +720,7 @@ class TestDocumentStatus:
 # 8. FAQ / EDGE CASES — 10 possible endings
 # ===================================================================
 
-@pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+@pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
 class TestFaqAnswer:
     """Test FAQ node with RAG + edge case handling."""
 
@@ -730,13 +733,13 @@ class TestFaqAnswer:
             query = kwargs.get("query", "")
             if "working hours" in query.lower():
                 return [RetrievalResult(
-                    text="Government offices are open Monday through Friday, eight AM to five PM.",
+                    text="Government offices are open Monday through Friday, nine AM to five PM.",
                     score=0.85, title="General Info", category="general",
                     doc_type="faq",
                 )]
             if "passport" in query.lower() and ("fee" in query.lower() or "cost" in query.lower()):
                 return [RetrievalResult(
-                    text="Passport fees are two thousand five hundred lira for standard processing.",
+                    text="Passport fee is ₹1,500 for standard processing.",
                     score=0.82, title="Fees", category="passport",
                     doc_type="faq",
                 )]
@@ -753,7 +756,7 @@ class TestFaqAnswer:
             messages=[HumanMessage(content="What are your working hours?")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "monday" in msg or "friday" in msg or "eight" in msg or "five" in msg
+        assert "monday" in msg or "friday" in msg or "nine" in msg or "five" in msg
         assert result.get("rag_score", 0) > 0.3
 
     def test_no_rag_match_says_no_info(self):
@@ -822,7 +825,8 @@ class TestFaqAnswer:
             messages=[HumanMessage(content="How much does a passport cost?")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "fee" in msg or "cost" in msg or "lira" in msg or "passport" in msg
+        assert "1,500" in msg
+        assert "lira" not in msg
 
     def test_rag_query_and_score_tracked(self):
         """E9: RAG analytics fields are populated."""
@@ -851,14 +855,16 @@ class TestComplaint:
     """Test complaint node endings."""
 
     def test_complaint_recorded_english(self):
-        """E1: Complaint in English → confirmation with reference."""
+        """E1: Complaint in English → noted in demo, no invented reference."""
         from agent.nodes.complaint import complaint
         result = complaint(make_state(
             messages=[HumanMessage(content="The service was terrible, I waited 3 hours")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "recorded" in msg
-        assert "3 business days" in msg or "supervisor" in msg
+        assert "noted your complaint in this demo" in msg
+        assert "cannot file an official complaint or give a reference number" in msg
+        assert "official government portal" in msg
+        assert "3 business days" not in msg
         assert "complaint" in result["completed_intents"]
 
     def test_complaint_offers_further_help(self):
@@ -868,7 +874,7 @@ class TestComplaint:
             messages=[HumanMessage(content="I am unhappy with the process")],
         ))
         msg = result["messages"][-1].content.lower()
-        assert "anything else" in msg or "help" in msg
+        assert "anything else i can help you with" in msg
 
 
 # ===================================================================
@@ -884,7 +890,7 @@ class TestEscalate:
         import agent.nodes.escalate as esc
         monkeypatch.setattr(esc, "_log_handoff", lambda **kw: None)
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_normal_request_transfers_politely(self):
         """E1: Normal operator request → polite transfer message."""
         from agent.nodes.escalate import escalate
@@ -895,7 +901,7 @@ class TestEscalate:
         assert "transfer" in msg or "operator" in msg or "connect" in msg
         assert "escalate" in result["completed_intents"]
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_frustrated_caller_gets_empathy(self):
         """E2: Frustrated caller → empathetic acknowledgment + transfer."""
         from agent.nodes.escalate import escalate
@@ -908,8 +914,13 @@ class TestEscalate:
             "understand", "sorry", "apologize", "frustrat", "transfer", "operator"
         ])
 
-    def test_demo_mode_no_tool_call(self):
+    def test_demo_mode_no_tool_call(self, monkeypatch):
         """E3: Demo mode → no transfer_to_number tool call."""
+        import agent.nodes.escalate as esc
+        monkeypatch.setattr(esc, "_ENABLE_TRANSFER", False)
+        stub = type("StubLLM", (), {"invoke": lambda self, msgs: AIMessage(
+            content="Main aapko ek adhikari se jod raha hoon.")})()
+        monkeypatch.setattr(esc, "get_llm", lambda temperature=0.3: stub)
         from agent.nodes.escalate import escalate
         result = escalate(make_state(
             messages=[HumanMessage(content="Transfer me to an operator")],
@@ -922,6 +933,10 @@ class TestEscalate:
         """E4: Production mode → includes transfer_to_number tool call."""
         import agent.nodes.escalate as esc
         monkeypatch.setattr(esc, "_ENABLE_TRANSFER", True)
+        monkeypatch.setattr(esc, "_TRANSFER_NUMBER", "+919876500099")
+        stub = type("StubLLM", (), {"invoke": lambda self, msgs: AIMessage(
+            content="Main aapko ek adhikari se jod raha hoon.")})()
+        monkeypatch.setattr(esc, "get_llm", lambda temperature=0.3: stub)
         from agent.nodes.escalate import escalate
         result = escalate(make_state(
             messages=[HumanMessage(content="Transfer me to an operator")],
@@ -931,11 +946,11 @@ class TestEscalate:
         assert len(tool_calls) == 1
         assert tool_calls[0]["function"]["name"] == "transfer_to_number"
         args = json.loads(tool_calls[0]["function"]["arguments"])
-        assert "transfer_number" in args
+        assert args["transfer_number"] == "+919876500099"
         assert "client_message" in args
         assert "agent_message" in args
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_authenticated_user_includes_identity_in_summary(self):
         """E5: Authenticated user → operator summary includes citizen info."""
         from agent.nodes.escalate import _generate_operator_summary
@@ -944,7 +959,7 @@ class TestEscalate:
         assert isinstance(summary, str)
         assert len(summary) > 10
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_hindi_escalation_message(self):
         """E6: Hindi language → transfer message in Hindi."""
         from agent.nodes.escalate import escalate
@@ -1012,7 +1027,7 @@ class TestGraphRouting:
 # 12. FULL GRAPH FLOWS — end-to-end with mocked APIs
 # ===================================================================
 
-@pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+@pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
 class TestFullGraphFlows:
     """End-to-end graph execution tests with mocked external calls."""
 
@@ -1141,7 +1156,7 @@ class TestFullGraphFlows:
         from unittest.mock import patch
         from rag.retriever import RetrievalResult
         with patch("agent.nodes.faq_answer.search", return_value=[
-            RetrievalResult(text="Passport fee is two thousand lira.", score=0.8,
+            RetrievalResult(text="Passport fee is ₹1,500.", score=0.8,
                         title="Fees", category="passport", doc_type="faq")
         ]):
             result = graph.invoke(make_state(
@@ -1159,7 +1174,7 @@ class TestFullGraphFlows:
         ))
         assert result["current_intent"] == "status_check"
         msg = result["messages"][-1].content.lower()
-        assert "verify" in msg or "identity" in msg
+        assert "verify your identity" in msg
 
 
 # ===================================================================
@@ -1185,7 +1200,7 @@ class TestSSEProxy:
         assert data["status"] == "healthy"
         assert data["degradation_level"] == 0
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_sse_stream_format(self):
         """SSE stream follows OpenAI-compatible format."""
         r = self.client.post("/v1/chat/completions", json={
@@ -1203,7 +1218,7 @@ class TestSSEProxy:
         first_data = json.loads(lines[0].replace("data: ", ""))
         assert first_data["choices"][0]["delta"]["role"] == "assistant"
 
-    @pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="OPENAI_API_KEY not set")
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_sse_with_authenticated_context(self):
         """SSE stream works with authenticated citizen profile."""
         r = self.client.post("/v1/chat/completions", json={
@@ -1263,6 +1278,7 @@ class TestSSEProxy:
         tc = data["choices"][0]["delta"]["tool_calls"][0]
         assert tc["function"]["name"] == "transfer_to_number"
 
+    @pytest.mark.skipif(not HAS_REAL_OPENAI_KEY, reason="real OPENAI_API_KEY not set")
     def test_sse_stream_starts_with_role(self):
         """First SSE chunk has role=assistant."""
         r = self.client.post("/v1/chat/completions", json={

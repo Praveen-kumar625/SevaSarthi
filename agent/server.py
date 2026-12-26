@@ -12,20 +12,25 @@ Reference:
     https://elevenlabs.io/blog/practical-guide-open-source-agent-frameworks-and-elevenagents
 """
 
+import hmac
 import json
+import threading
+import os
 import time
 import uuid
+from collections import defaultdict, deque
 
 from dotenv import load_dotenv
 load_dotenv()
 
-from fastapi import FastAPI
-from fastapi.responses import StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage
 from pydantic import BaseModel
 
 from agent.graph import build_graph
 from agent.logging_config import get_logger
+from agent.tools.pii import redact_api_keys, redact_pii
 from agent.prompts.loader import load_system_prompt, get_latest_version
 
 logger = get_logger(__name__)
@@ -116,17 +121,28 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # --- Security middleware ---
 
-# CORS — restrict to ElevenLabs and local development
+# CORS — restrict to ElevenLabs, local development, and the deployed
+# citizen frontend origin(s) named in CITIZEN_FRONTEND_ORIGINS
+# (comma-separated, e.g. a Cloudflare Pages URL). Same-origin serving
+# at /citizen needs no entry here; this only covers a separately
+# hosted frontend. No wildcard: the chat endpoint spends API quota.
+_citizen_origins = [
+    origin.strip()
+    for origin in os.getenv("CITIZEN_FRONTEND_ORIGINS", "").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         "https://elevenlabs.io",
         "https://api.elevenlabs.io",
         "http://localhost:3000",
+        "http://localhost:5173",
         "http://localhost:8080",
+        *_citizen_origins,
     ],
-    allow_methods=["GET", "POST", "DELETE"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type", "Authorization", "X-SevaSarthi-Trusted", "X-User-Api-Key"],
     allow_credentials=False,
 )
 
@@ -138,7 +154,9 @@ async def security_headers(request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["X-XSS-Protection"] = "1; mode=block"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "microphone=(self), camera=(), geolocation=()"
+    response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
     response.headers["Cache-Control"] = "no-store"
     response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
@@ -197,20 +215,6 @@ def sse_chunk(response_id: str, delta: dict, finish_reason: str | None = None) -
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def _stream_text_as_chunks(response_id: str, text: str):
-    """Break text into word-level SSE chunks for natural TTS streaming.
-
-    ElevenLabs TTS works best with small, incremental chunks —
-    just like OpenAI streams token by token. Sending one giant
-    chunk causes TTS buffer issues and garbled speech.
-    """
-    words = text.split(" ")
-    for i, word in enumerate(words):
-        # Add space before word (except first)
-        content = f" {word}" if i > 0 else word
-        yield sse_chunk(response_id, {"content": content})
-
-
 # --- Request helpers ---
 
 def _extract_conversation_id(request: ChatCompletionRequest) -> str:
@@ -220,7 +224,8 @@ def _extract_conversation_id(request: ChatCompletionRequest) -> str:
     message history with every request, so no server-side state needed.
     """
     if request.elevenlabs_extra_body:
-        conv_id = request.elevenlabs_extra_body.get("conversation_id")
+        conv_id = str(request.elevenlabs_extra_body.get("conversation_id") or "")
+        conv_id = "".join(c for c in conv_id if c.isalnum() or c in "-_")[:64]
         if conv_id:
             return conv_id
     return f"local-{uuid.uuid4().hex[:12]}"
@@ -255,6 +260,29 @@ def _extract_language(request: ChatCompletionRequest) -> str:
 
 
 
+# --- BYOK helpers (citizen's own API key; see docs/BYOK.md) ---
+
+def _is_provider_auth_error(exc: Exception) -> bool:
+    """True when the provider rejected the API key itself (401)."""
+    if getattr(exc, "status_code", None) == 401:
+        return True
+    if type(exc).__name__ == "AuthenticationError":
+        return True
+    return "incorrect api key" in str(exc).lower()
+
+
+def _byok_rejected_text(language: str) -> str:
+    if language == "hi":
+        return (
+            "आपकी API key स्वीकार नहीं हुई। कृपया key जाँचकर फिर कोशिश "
+            "कीजिए, या सेटिंग से key हटाकर सर्वर की key से बात कीजिए।"
+        )
+    return (
+        "Your API key was not accepted. Please check the key and try "
+        "again, or remove it in settings to use the server key."
+    )
+
+
 # --- Level 1 fallback (direct OpenAI call, bypass LangGraph) ---
 
 async def _level1_fallback(messages: list, language: str):
@@ -275,8 +303,12 @@ async def _level1_fallback(messages: list, language: str):
         elif isinstance(m, AIMessage):
             openai_messages.append({"role": "assistant", "content": m.content or ""})
 
+    from agent.nodes.utils import get_user_api_key
+
+    user_key = get_user_api_key()
     try:
-        client = AsyncOpenAI()
+        # BYOK: this request's own key when supplied, else server env.
+        client = AsyncOpenAI(api_key=user_key) if user_key else AsyncOpenAI()
         response = await client.chat.completions.create(
             model="gpt-4o-mini",
             messages=openai_messages,
@@ -290,32 +322,148 @@ async def _level1_fallback(messages: list, language: str):
                 yield delta_content
 
     except Exception as e:
-        logger.error(f"Level 1 fallback error: {e}")
+        if user_key:
+            # Never log a provider message that might echo the key.
+            logger.error(f"Level 1 fallback error (BYOK): {type(e).__name__}")
+            if _is_provider_auth_error(e):
+                yield _byok_rejected_text(language)
+                return
+        else:
+            logger.error(f"Level 1 fallback error: {e}")
         if language == "en":
             yield "We are experiencing technical difficulties. Please try again later."
         else:
             yield "तकनीकी समस्या आ रही है। कृपया कुछ समय बाद फिर कोशिश करें।"
 
 
+# --- Citizen page + simple abuse guard ---
+_CITIZEN_PAGE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "index.html")
+_chat_hits = defaultdict(deque)
+_chat_hits_lock = threading.Lock()
+_RATE_LIMIT = 20            # chat requests per IP ...
+_RATE_WINDOW_SECONDS = 60   # ... per rolling minute
+_MAX_CHAT_BODY_BYTES = 256 * 1024
+_MAX_HISTORY_CHARS = 64_000
+
+
+def _rate_guard_allow(ip: str, now: float | None = None) -> bool:
+    """One chat request slot for this IP, or False when over limit.
+
+    Lock-guarded so concurrent requests (threads/workers in one
+    process) cannot race past the limit, and idle IPs are swept once
+    the table grows, so one deque per IP is not kept forever. Still
+    in-memory: resets on restart, per-process (BUG-06, accepted).
+    """
+    if now is None:
+        now = time.time()
+    with _chat_hits_lock:
+        if len(_chat_hits) > 1024:
+            idle = [
+                key
+                for key, hits in _chat_hits.items()
+                if not hits or now - hits[-1] > _RATE_WINDOW_SECONDS
+            ]
+            for key in idle:
+                del _chat_hits[key]
+        hits = _chat_hits[ip]
+        while hits and now - hits[0] > _RATE_WINDOW_SECONDS:
+            hits.popleft()
+        if len(hits) >= _RATE_LIMIT:
+            return False
+        hits.append(now)
+        return True
+
+@app.get("/", include_in_schema=False)
+@app.get("/citizen", include_in_schema=False)
+def citizen_page():
+    """Public citizen chat page, served same-origin as the chat API."""
+    return FileResponse(_CITIZEN_PAGE, media_type="text/html")
+
+@app.middleware("http")
+async def chat_rate_guard(request, call_next):
+    if request.method == "POST" and request.url.path in ("/v1/chat/completions", "/chat/completions"):
+        # Reject an oversized declared body before JSON parsing spends
+        # memory on it. Chunked bodies carry no Content-Length; the
+        # per-message/total history caps in the endpoint still apply.
+        try:
+            declared = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            declared = 0
+        if declared > _MAX_CHAT_BODY_BYTES:
+            return JSONResponse({"detail": "Message too large."}, status_code=413)
+        forwarded = request.headers.get("x-forwarded-for") if os.getenv("TRUST_PROXY_HEADERS") == "true" else None
+        ip = (forwarded or (request.client.host if request.client else "unknown")).split(",")[0].strip()
+        if not _rate_guard_allow(ip):
+            return JSONResponse({"detail": "Too many messages. Please wait a minute."}, status_code=429)
+    return await call_next(request)
+
+def _is_trusted_client(headers) -> bool:
+    """Only a server-side shared secret may assert auth/profile/system data.
+
+    Public citizen browsers must never be able to claim an authenticated
+    citizen or inject system messages. Configure the same secret as a
+    custom header in the trusted voice provider; never ship it to a
+    browser. Without the secret, every caller is treated as public.
+    """
+    secret = os.getenv("TRUSTED_CLIENT_SECRET", "")
+    supplied = headers.get("x-sevasarthi-trusted", "")
+    return bool(secret) and hmac.compare_digest(supplied, secret)
+
+
 # --- Endpoint ---
 
 @app.post("/v1/chat/completions")
 @app.post("/chat/completions")
-async def chat_completions(request: ChatCompletionRequest):
+async def chat_completions(request: ChatCompletionRequest, http_request: Request):
     """OpenAI-compatible chat completions endpoint for ElevenLabs Custom LLM."""
+    if not request.messages or len(request.messages) > 40:
+        return JSONResponse({"detail": "Invalid message history."}, status_code=422)
+    for _m in request.messages:
+        if _m.role not in ("user", "assistant", "system") or len(_m.content or "") > 4000:
+            return JSONResponse({"detail": "Invalid message."}, status_code=422)
+    if sum(len(_m.content or "") for _m in request.messages) > _MAX_HISTORY_CHARS:
+        return JSONResponse({"detail": "Invalid message history."}, status_code=422)
+    if not any(_m.role == "user" and (_m.content or "").strip() for _m in request.messages):
+        return JSONResponse({"detail": "A user message is required."}, status_code=422)
     conversation_id = _extract_conversation_id(request)
-    auth_status, citizen_profile = _extract_auth_state(request)
     language = _extract_language(request)
+    # BYOK: optional citizen-supplied key for this request only. It is
+    # validated here, bound to the stream's context below, and never
+    # stored, logged, or returned. Absent header = server key.
+    from agent.nodes.utils import validate_user_api_key
+
+    try:
+        user_api_key = validate_user_api_key(
+            http_request.headers.get("x-user-api-key")
+        )
+    except ValueError:
+        return JSONResponse(
+            {
+                "detail": (
+                    "Invalid API key format. Please check your key in "
+                    "settings. / API key का प्रारूप सही नहीं है। कृपया "
+                    "सेटिंग में अपनी key जाँचिए।"
+                )
+            },
+            status_code=422,
+        )
+    trusted_client = _is_trusted_client(http_request.headers)
+    if trusted_client:
+        auth_status, citizen_profile = _extract_auth_state(request)
+    else:
+        # Public browsers get language + conversation id only. Auth,
+        # profile and system-role claims are ignored, not trusted.
+        auth_status, citizen_profile = "unauthenticated", None
+        request.messages = [m for m in request.messages if m.role != "system"]
 
     # Language switching is handled by ElevenLabs' native language_detection
     # system tool — we don't detect or trigger switches ourselves.
 
-    logger.info(f"Custom LLM request | conv={conversation_id} | messages={len(request.messages)} | lang={language}")
-    if request.elevenlabs_extra_body:
-        logger.info(f"Extra body: {request.elevenlabs_extra_body}")
+    # Log only that BYOK was used — never the key or any part of it.
+    logger.info(f"Custom LLM request | conv={conversation_id} | messages={len(request.messages)} | lang={language} | byok={'yes' if user_api_key else 'no'}")
     # Log system prompt and extract dynamic variables
     system_prompt_content = ""
-    for msg in request.messages[:2]:
+    for msg in (request.messages[:2] if trusted_client else []):
         if msg.role == "system":
             system_prompt_content = msg.content or ""
             logger.info(f"System prompt length: {len(system_prompt_content)}")
@@ -323,7 +471,11 @@ async def chat_completions(request: ChatCompletionRequest):
     # Convert request messages to LangGraph format
     lc_messages = []
     for msg in request.messages:
-        content = msg.content or ""
+        # A BYOK key pasted into the chat body (instead of the
+        # settings header) must never reach the graph, the model, or
+        # analytics. Other identifiers stay: the auth flow reads
+        # Aadhaar last-4/DOB from the conversation by design.
+        content = redact_api_keys(msg.content or "")
         if msg.role == "user":
             lc_messages.append(HumanMessage(content=content))
         elif msg.role == "assistant":
@@ -374,7 +526,8 @@ async def chat_completions(request: ChatCompletionRequest):
                     _gdb.close()
                 except Exception:
                     pass
-            logger.info(f"Authenticated via dynamic variables: {citizen_profile}")
+            logger.info("Authenticated via dynamic variables | profile fields: "
+                        f"{sorted(citizen_profile)}")
 
     # Detect post-auth first turn: if many messages (>8) and last user
     # message is an auth artifact (single letter, short number), find the
@@ -404,14 +557,14 @@ async def chat_completions(request: ChatCompletionRequest):
                         break
 
                 if original_request:
-                    logger.info(f"Post-auth first turn — using original request: '{original_request[:50]}'")
+                    logger.info(f"Post-auth first turn — using original request | len={len(original_request)}")
                     lc_messages = [HumanMessage(content=original_request)]
 
     # ElevenLabs sends full message history with every request (stateless).
     # Pass all messages to the graph — no checkpointer needed.
     graph = _compiled_graph
 
-    async def stream():
+    async def _stream_body():
         response_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         has_tool_calls = False
 
@@ -450,7 +603,7 @@ async def chat_completions(request: ChatCompletionRequest):
 
                 final_messages = result.get("messages", [])
                 if not final_messages:
-                    yield sse_chunk(response_id, {"content": "कुछ समस्या आ गई है।"})
+                    yield sse_chunk(response_id, {"content": "Something went wrong. Please try again." if language == "en" else "कुछ समस्या आ गई है। कृपया फिर कोशिश करें।"})
                 else:
                     last_msg = final_messages[-1]
                     tool_calls = getattr(last_msg, "additional_kwargs", {}).get("tool_calls")
@@ -504,7 +657,13 @@ async def chat_completions(request: ChatCompletionRequest):
                         language=language,
                         message_count=len(request.messages),
                         response_time_ms=_elapsed_ms,
-                        rag_query=result.get("rag_query"),
+                        # Defence in depth: faq_answer already
+                        # redacts, but no node's raw query is stored.
+                        rag_query=(
+                            redact_pii(result["rag_query"])
+                            if result.get("rag_query")
+                            else None
+                        ),
                         rag_score=result.get("rag_score"),
                         intent_classify_ms=result.get("timing_intent_classify"),
                         service_node_name=result.get("service_node_name"),
@@ -517,13 +676,36 @@ async def chat_completions(request: ChatCompletionRequest):
                     logger.warning(f"Analytics log failed: {_e}")
 
             except Exception as e:
-                logger.error(f"Graph execution error: {e}")
-                _cb_record_failure()
-                yield sse_chunk(response_id, {"content": "कुछ समस्या आ गई है। कृपया फिर कोशिश करें।"})
+                if user_api_key and _is_provider_auth_error(e):
+                    # The citizen's own key was rejected: say so plainly,
+                    # never echo the key/provider message, and do not
+                    # count it against the shared circuit breaker — one
+                    # bad personal key must not degrade everyone else.
+                    logger.error("Graph execution error (BYOK key rejected)")
+                    yield sse_chunk(response_id, {"content": _byok_rejected_text(language)})
+                else:
+                    if user_api_key:
+                        logger.error(f"Graph execution error (BYOK): {type(e).__name__}")
+                    else:
+                        logger.error(f"Graph execution error: {e}")
+                    _cb_record_failure()
+                    yield sse_chunk(response_id, {"content": "Something went wrong. Please try again." if language == "en" else "कुछ समस्या आ गई है। कृपया फिर कोशिश करें।"})
 
         finish_reason = "tool_calls" if has_tool_calls else "stop"
         yield sse_chunk(response_id, {}, finish_reason=finish_reason)
         yield "data: [DONE]\n\n"
+
+    async def stream():
+        # Bind the BYOK key to this request's context for exactly the
+        # life of the stream, then reset it — even on disconnect.
+        from agent.nodes.utils import reset_user_api_key, set_user_api_key
+
+        token = set_user_api_key(user_api_key)
+        try:
+            async for chunk in _stream_body():
+                yield chunk
+        finally:
+            reset_user_api_key(token)
 
     return StreamingResponse(stream(), media_type="text/event-stream")
 

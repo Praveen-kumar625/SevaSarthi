@@ -26,14 +26,14 @@ class TestPIIRedactionFilter:
         return record
 
     def test_aadhaar_is_masked(self):
-        record = self._make_record("Aadhaar verified: 123456789012")
+        record = self._make_record("Aadhaar verified: 234567890123")
         self.filter.filter(record)
-        assert record.msg == "Aadhaar verified: 123****9012"
+        assert record.msg == "Aadhaar verified: ****0123"
 
     def test_aadhaar_masked_in_hindi_context(self):
         record = self._make_record("आधार: 987654321090 सत्यापित")
         self.filter.filter(record)
-        assert record.msg == "आधार: 987****1090 सत्यापित"
+        assert record.msg == "आधार: ****1090 सत्यापित"
 
     def test_dob_slash_format_masked(self):
         record = self._make_record("DOB: 15/03/1990")
@@ -61,10 +61,9 @@ class TestPIIRedactionFilter:
         assert record.msg == "Attempt 3 of 3"
 
     def test_multiple_pii_in_one_message(self):
-        record = self._make_record("ID: 123456789012, DOB: 15/03/1990")
+        record = self._make_record("ID: 234567890123, DOB: 15/03/1990")
         self.filter.filter(record)
-        assert "123****9012" in record.msg or "123****901" in record.msg
-        assert "**/**/1990" in record.msg
+        assert record.msg == "ID: ****0123, DOB: **/**/1990"
 
 
 class TestGetLogger:

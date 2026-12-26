@@ -1,25 +1,22 @@
 """
-Service router node.
+Service router node — NOT wired into agent/graph.py.
 
-When reached via workflow, uses LLM to understand user's request
-from conversation history and respond naturally. The actual routing
-to specific service nodes is handled by ElevenLabs workflow edges.
-
-LangGraph's role here: understand context and respond.
-Workflow's role: route to the correct next node based on LLM conditions.
+The server speaks only the graph's last message, so running this
+before a service node would discard its reply (one wasted LLM call
+per turn) and leave an unheard assistant message in the history the
+service node reads. Kept only for a future workflow-only turn where
+this node is the final one and its reply is actually spoken.
 """
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
+from langchain_core.messages import SystemMessage
 
 from agent.state import AgentState
 from agent.logging_config import get_logger
+from agent.nodes.utils import get_llm
 
 logger = get_logger(__name__)
 
-_llm = ChatOpenAI(model="gpt-4o", temperature=0.7)
-
-ROUTER_PROMPT = """You are Praveen, a government citizen services voice assistant.
+ROUTER_PROMPT = """You are SevaSarthi, a government citizen services voice assistant.
 The citizen has been authenticated. Respond naturally to their request.
 Your response will be READ ALOUD — keep it short, natural, no formatting.
 
@@ -38,7 +35,7 @@ def service_router(state: AgentState) -> dict:
 
     conv_messages = [m for m in messages if not isinstance(m, SystemMessage)]
 
-    response = _llm.invoke([
+    response = get_llm(temperature=0.7).invoke([
         SystemMessage(content=ROUTER_PROMPT.format(language_name=language_name)),
         *conv_messages,
     ])

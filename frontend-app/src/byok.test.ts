@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BYOK_HEADER,
+  BYOK_STORAGE_KEY,
+  byokHeaders,
+  clearByokKey,
+  isValidByokKey,
+  loadByokKey,
+  maskByokKey,
+  saveByokKey,
+  type StorageLike,
+} from './byok';
+import { STRINGS } from './i18n';
+
+const FAKE_KEY = 'sk-proj-fictionalBYOKkey1234567890abcd';
+
+function memoryStorage(): StorageLike & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => void data.set(k, v),
+    removeItem: (k) => void data.delete(k),
+  };
+}
+
+describe('isValidByokKey', () => {
+  it('accepts OpenAI-style keys and trims paste whitespace', () => {
+    expect(isValidByokKey(FAKE_KEY)).toBe(true);
+    expect(isValidByokKey(`  ${FAKE_KEY}  `)).toBe(true);
+  });
+  it('rejects short, spaced, quoted and over-long values', () => {
+    expect(isValidByokKey('short')).toBe(false);
+    expect(isValidByokKey('sk-proj-has space in it12345')).toBe(false);
+    expect(isValidByokKey("sk-proj-quote'injection123")).toBe(false);
+    expect(isValidByokKey('a'.repeat(301))).toBe(false);
+    expect(isValidByokKey('')).toBe(false);
+  });
+});
+
+describe('storage round-trip', () => {
+  it('saves under the agreed localStorage name only', () => {
+    const storage = memoryStorage();
+    expect(saveByokKey(FAKE_KEY, storage)).toBe(true);
+    expect([...storage.data.keys()]).toEqual([BYOK_STORAGE_KEY]);
+    expect(loadByokKey(storage)).toBe(FAKE_KEY);
+  });
+  it('refuses to save a malformed key', () => {
+    const storage = memoryStorage();
+    expect(saveByokKey('not a key', storage)).toBe(false);
+    expect(loadByokKey(storage)).toBeNull();
+  });
+  it('clear removes the key', () => {
+    const storage = memoryStorage();
+    saveByokKey(FAKE_KEY, storage);
+    clearByokKey(storage);
+    expect(loadByokKey(storage)).toBeNull();
+  });
+  it('ignores a corrupted stored value', () => {
+    const storage = memoryStorage();
+    storage.setItem(BYOK_STORAGE_KEY, 'has spaces and is not a key');
+    expect(loadByokKey(storage)).toBeNull();
+  });
+  it('survives unavailable storage', () => {
+    expect(loadByokKey(null)).toBeNull();
+    expect(saveByokKey(FAKE_KEY, null)).toBe(false);
+    expect(() => clearByokKey(null)).not.toThrow();
+  });
+});
+
+describe('mask and header', () => {
+  it('mask shows last 4 only', () => {
+    const mask = maskByokKey(FAKE_KEY);
+    expect(mask).toBe('••••abcd');
+    expect(mask).not.toContain('fictional');
+  });
+  it('header present only when a key is saved', () => {
+    expect(byokHeaders(FAKE_KEY)).toEqual({ [BYOK_HEADER]: FAKE_KEY });
+    expect(byokHeaders(null)).toEqual({});
+  });
+});
+
+describe('i18n BYOK strings', () => {
+  it('warning covers browser-only storage and never-share in both languages', () => {
+    expect(STRINGS.en.byokWarning).toContain('stays in this browser');
+    expect(STRINGS.en.byokWarning).toContain('never share');
+    expect(STRINGS.hi.byokWarning).toContain('ब्राउज़र');
+    expect(STRINGS.hi.byokWarning).toContain('किसी को न दें');
+  });
+});

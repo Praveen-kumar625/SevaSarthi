@@ -10,10 +10,12 @@ secondary Indian language. Fees are denominated in INR (₹).
 
 # Author: Praveen Kumar Jayswal
 
+import hmac
+import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -23,6 +25,30 @@ from api.models import Application, Appointment, Citizen, DocumentRequest, Offic
 logger = get_logger(__name__)
 
 router = APIRouter(tags=["services"])
+
+
+def require_citizen_access(x_sevasarthi_trusted: str = Header(default="")):
+    """Authorisation for endpoints that read/write one citizen's data.
+
+    Same trusted-secret pattern as DELETE /citizens/{id} and the chat
+    endpoint: only a server-side caller (the agent backend, or the
+    voice provider) holding TRUSTED_CLIENT_SECRET may use a bare
+    citizen_id. A public browser must never guess sequential ids.
+
+    Fail closed: if the secret is set, the X-SevaSarthi-Trusted header
+    must match it. If it is unset, access is allowed only in explicit
+    local demo mode (SEVASARTHI_DEMO_MODE=true, fictional seed data);
+    otherwise 403. Data erasure stays stricter: demo mode never
+    authorises DELETE /citizens/{id}.
+    """
+    secret = os.getenv("TRUSTED_CLIENT_SECRET", "")
+    if secret:
+        if hmac.compare_digest(x_sevasarthi_trusted, secret):
+            return
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if os.getenv("SEVASARTHI_DEMO_MODE", "").lower() == "true":
+        return
+    raise HTTPException(status_code=403, detail="Forbidden")
 
 
 # --- Response models ---
@@ -198,7 +224,7 @@ ESTIMATED_COMPLETION = {
 
 # --- Endpoints ---
 
-@router.get("/applications/{ref_number}", response_model=ApplicationStatusResponse)
+@router.get("/applications/{ref_number}", response_model=ApplicationStatusResponse, dependencies=[Depends(require_citizen_access)])
 def get_application_status(ref_number: str, db: Session = Depends(get_db)):
     """Look up application status by reference number."""
     application = db.query(Application).filter(
@@ -227,7 +253,7 @@ def get_application_status(ref_number: str, db: Session = Depends(get_db)):
     )
 
 
-@router.get("/applications", response_model=list[ApplicationStatusResponse])
+@router.get("/applications", response_model=list[ApplicationStatusResponse], dependencies=[Depends(require_citizen_access)])
 def list_citizen_applications(citizen_id: int, db: Session = Depends(get_db)):
     """List all applications for a citizen."""
     citizen = db.query(Citizen).filter(Citizen.id == citizen_id).first()
@@ -258,7 +284,7 @@ def list_citizen_applications(citizen_id: int, db: Session = Depends(get_db)):
 
 
 # Author: Praveen Kumar Jayswal — appointment booking via Indian service offices
-@router.post("/appointments", response_model=AppointmentResponse)
+@router.post("/appointments", response_model=AppointmentResponse, dependencies=[Depends(require_citizen_access)])
 def book_appointment(request: AppointmentRequest, db: Session = Depends(get_db)):
     """Book a new appointment with edge case handling."""
     citizen = db.query(Citizen).filter(Citizen.id == request.citizen_id).first()
@@ -338,7 +364,7 @@ def book_appointment(request: AppointmentRequest, db: Session = Depends(get_db))
     )
 
 
-@router.get("/appointments/{citizen_id}", response_model=list[AppointmentResponse])
+@router.get("/appointments/{citizen_id}", response_model=list[AppointmentResponse], dependencies=[Depends(require_citizen_access)])
 def get_appointments(citizen_id: int, db: Session = Depends(get_db)):
     """Get all appointments for a citizen."""
     appointments = db.query(Appointment).filter(Appointment.citizen_id == citizen_id).all()
@@ -353,7 +379,7 @@ def get_appointments(citizen_id: int, db: Session = Depends(get_db)):
     ]
 
 
-@router.delete("/appointments/{appointment_id}")
+@router.delete("/appointments/{appointment_id}", dependencies=[Depends(require_citizen_access)])
 def cancel_appointment(appointment_id: int, db: Session = Depends(get_db)):
     """Cancel a confirmed appointment."""
     appointment = db.query(Appointment).filter(Appointment.id == appointment_id).first()
@@ -372,7 +398,7 @@ def cancel_appointment(appointment_id: int, db: Session = Depends(get_db)):
     return {"message": "Appointment cancelled successfully", "appointment_id": appointment_id}
 
 
-@router.get("/documents/{citizen_id}", response_model=list[DocumentRequestResponse])
+@router.get("/documents/{citizen_id}", response_model=list[DocumentRequestResponse], dependencies=[Depends(require_citizen_access)])
 def get_document_requests(citizen_id: int, db: Session = Depends(get_db)):
     """Get all document requests for a citizen."""
     docs = db.query(DocumentRequest).filter(DocumentRequest.citizen_id == citizen_id).all()
@@ -388,7 +414,7 @@ def get_document_requests(citizen_id: int, db: Session = Depends(get_db)):
     ]
 
 
-@router.post("/documents/request", response_model=DocumentRequestResponse)
+@router.post("/documents/request", response_model=DocumentRequestResponse, dependencies=[Depends(require_citizen_access)])
 def request_document(request: DocumentRequestCreate, db: Session = Depends(get_db)):
     """Request preparation of an official document."""
     citizen = db.query(Citizen).filter(Citizen.id == request.citizen_id).first()
@@ -422,7 +448,17 @@ def request_document(request: DocumentRequestCreate, db: Session = Depends(get_d
 
 
 @router.delete("/citizens/{citizen_id}")
-def delete_citizen_data(citizen_id: int, db: Session = Depends(get_db)):
+def delete_citizen_data(
+    citizen_id: int,
+    db: Session = Depends(get_db),
+    x_sevasarthi_trusted: str = Header(default=""),
+):
+    # Data erasure is destructive and irreversible. Fail closed:
+    # only a server-side trusted secret may call it, never a public
+    # browser guessing a sequential citizen_id.
+    secret = os.getenv("TRUSTED_CLIENT_SECRET", "")
+    if not secret or not hmac.compare_digest(x_sevasarthi_trusted, secret):
+        raise HTTPException(status_code=403, detail="Forbidden")
     """Citizen data erasure, designed with the DPDP Act 2023 in mind.
 
     Deletes all data associated with a citizen: personal record,

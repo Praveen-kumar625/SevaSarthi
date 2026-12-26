@@ -5,43 +5,39 @@ All modules should use:
     from agent.logging_config import get_logger
     logger = get_logger(__name__)
 
-The PII filter automatically masks sensitive data (Aadhaar, DOB)
-before it reaches log output — even if a developer accidentally logs it.
+The PII filter automatically masks sensitive data (Aadhaar, PAN,
+Indian mobile, DOB) before it reaches log output — even if a
+developer accidentally logs it. Masking rules live in
+agent.tools.pii.redact_pii; this filter only applies them.
 """
 
 # Author: Praveen Kumar Jayswal
 
 import logging
-import re
 import sys
+
+from agent.tools.pii import redact_pii
 
 
 # Author: Praveen Kumar Jayswal — PIIRedactionFilter intercepts log records
 class PIIRedactionFilter(logging.Filter):
     """Intercepts log records and masks personal data before output."""
 
-    PATTERNS = [
-        # Aadhaar: 12 consecutive digits (standalone) → ****1234 (last 4 shown)
-        (re.compile(r'\b(\d{8})(\d{4})\b'), r'****\2'),
-        # Date of birth patterns: DD/MM/YYYY, DD.MM.YYYY, DD-MM-YYYY
-        (re.compile(r'\b(\d{2})[/.\-](\d{2})[/.\-](\d{4})\b'), r'**/**/\3'),
-    ]
-
-    # Author: Praveen Kumar Jayswal — redact Aadhaar (12 digits) and DOB patterns
+    # Author: Praveen Kumar Jayswal — redact via agent.tools.pii recognisers
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
-            record.msg = self._redact(record.msg)
+            record.msg = redact_pii(record.msg)
         if record.args:
+            # Strings and containers/exceptions (rendered via %s) are
+            # redacted; numbers/bools/None keep their type so %d/%f
+            # formatting still works.
             record.args = tuple(
-                self._redact(str(a)) if isinstance(a, str) else a
+                a
+                if a is None or isinstance(a, (int, float, bool))
+                else redact_pii(str(a))
                 for a in record.args
             )
         return True
-
-    def _redact(self, text: str) -> str:
-        for pattern, replacement in self.PATTERNS:
-            text = pattern.sub(replacement, text)
-        return text
 
 
 # Author: Praveen Kumar Jayswal — logger factory with PII redaction filter attached

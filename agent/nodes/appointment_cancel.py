@@ -10,11 +10,11 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from agent.state import AgentState
 from agent.logging_config import get_logger
-from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken
+from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken, api_base, trusted_headers
 
 logger = get_logger(__name__)
 
-API_BASE = "http://localhost:8080"
+API_BASE = api_base()
 
 SERVICE_NAMES_HI = {
     "passport": "पासपोर्ट",
@@ -39,7 +39,7 @@ def _normalize(text: str) -> str:
 def _fetch_appointments(citizen_id: int) -> list[dict]:
     """Call government API for citizen's appointments."""
     try:
-        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", timeout=5.0)
+        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", headers=trusted_headers(), timeout=5.0)
         if r.status_code == 200:
             return r.json()
         return []
@@ -51,7 +51,7 @@ def _fetch_appointments(citizen_id: int) -> list[dict]:
 def _cancel_appointment(appointment_id: int) -> bool:
     """Call government API to cancel an appointment."""
     try:
-        r = httpx.delete(f"{API_BASE}/appointments/{appointment_id}", timeout=5.0)
+        r = httpx.delete(f"{API_BASE}/appointments/{appointment_id}", headers=trusted_headers(), timeout=5.0)
         return r.status_code == 200
     except httpx.RequestError as e:
         logger.error(f"Appointment cancel API unreachable: {e}")

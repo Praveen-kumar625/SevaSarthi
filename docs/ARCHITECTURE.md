@@ -6,7 +6,13 @@ Detailed system design for SevaSarthi, the India Citizen Services Voice Agent.
 
 ## System Overview
 
-The system consists of four layers: Voice (ElevenLabs), Intelligence (LangGraph), Backend (FastAPI + SQLite), and Analytics (Streamlit).
+The system consists of four layers: Voice (ElevenLabs, intended —
+keys absent, not verified live), Intelligence (LangGraph, 10 nodes:
+`intent_classify` + 9 service nodes; there is no `service_router`
+step in the graph), Backend (FastAPI; PostgreSQL on Render, SQLite
+only as the local default), and Analytics (Streamlit). The browser
+citizen chat is the surface that runs today; see "Auth gates, BYOK
+and the citation gate" below for what is and is not enforced.
 
 ```mermaid
 graph TB
@@ -31,7 +37,6 @@ graph TB
     subgraph "LangGraph Agent"
         ER[Entry Router]
         IC[Intent Classify - GPT-4o]
-        SR[Service Router]
         SC[Status Check]
         AB[Appointment Book]
         AL[Appointment List]
@@ -44,7 +49,7 @@ graph TB
     end
 
     subgraph "Data Layer"
-        DB[(SQLite DB)]
+        DB[(PostgreSQL prod / SQLite local)]
         PC[(Pinecone Vector Store)]
     end
 
@@ -56,11 +61,11 @@ graph TB
     WF --> KB
     WF -->|Custom LLM| Proxy
     Proxy --> CB --> ER
-    ER --> IC --> SR
-    SR --> SC & AB & AL & AC & DR & DS & FAQ & CMP & ESC
-    SC & AB & AL & AC & DR & DS -->|httpx| DB
+    ER --> IC
+    IC --> SC & AB & AL & AC & DR & DS & FAQ & CMP & ESC
+    SC & AB & AL & AC & DR & DS -->|httpx to service API| DB
     SC & FAQ -->|RAG| PC
-    ESC -->|handoff log| DB
+    ESC -->|POST /handoff packet| DB
     Proxy --> Logger --> DB
     TTS --> Phone
     Proxy -->|SSE stream| TTS
@@ -69,7 +74,7 @@ graph TB
 
 ## Request Lifecycle
 
-What happens when a citizen says "I want to check my application status":
+Intended voice flow (ElevenLabs workflow not verified live; keys absent) when a citizen says "I want to check my application status". The browser chat skips the ElevenLabs pre-auth phase and runs unauthenticated unless a trusted caller asserts a profile (see auth gates below):
 
 ```mermaid
 sequenceDiagram
@@ -80,7 +85,7 @@ sequenceDiagram
     participant LG as LangGraph
     participant API as Gov API
     participant RAG as Pinecone RAG
-    participant DB as SQLite
+    participant DB as PostgreSQL/SQLite
 
     C->>EL: "I want to check my application status" (voice)
     EL->>EL: STT converts speech to text
@@ -110,7 +115,7 @@ sequenceDiagram
 
     LG->>LG: entry_router -> intent_classify (GPT-4o)
     LG->>LG: intent = "status_check"
-    LG->>LG: service_router -> status_check node
+    LG->>LG: route_by_intent -> status_check node (no service_router step)
 
     LG->>API: GET /applications?citizen_id=1
     API->>DB: Query applications for citizen 1
@@ -119,7 +124,7 @@ sequenceDiagram
 
     Note over LG: Multiple apps -> list both, ask which one
 
-    LG-->>CLM: "Mr. Sharma, you have 2 applications..."
+    LG-->>CLM: "Mr. Arun, you have 2 applications..."
     CLM->>DB: INSERT conversation_log (intent, timing, node details)
     CLM-->>EL: SSE stream (sentence by sentence)
     EL->>EL: TTS converts text to speech
@@ -147,9 +152,9 @@ graph LR
 
 ElevenLabs native agents can't guarantee this: "if status API returned X, then automatically query knowledge base for Y." This requires programmatic control flow, which is exactly what LangGraph provides.
 
-## ElevenLabs Workflow
+## ElevenLabs Workflow (intended, not verified live)
 
-The visual routing layer that handles authentication and high-level service selection:
+The planned visual routing layer for authentication and high-level service selection. ElevenLabs keys are absent, so this workflow's existence and behaviour in the provider account are unverified; nothing below is a live claim:
 
 ```mermaid
 graph TD
@@ -187,17 +192,16 @@ graph TD
 graph TD
     START((START)) --> ER[entry_router]
     ER --> IC[intent_classify<br/>GPT-4o]
-    IC --> SR[service_router]
 
-    SR -->|status_check| SC[status_check]
-    SR -->|appointment_book| AB[appointment_book]
-    SR -->|appointment_list| AL[appointment_list]
-    SR -->|appointment_cancel| AC[appointment_cancel]
-    SR -->|document_request| DR[document_request]
-    SR -->|document_status| DS[document_status]
-    SR -->|faq / fee_inquiry / unknown| FAQ[faq_answer]
-    SR -->|complaint| CMP[complaint]
-    SR -->|escalate| ESC[escalate]
+    IC -->|status_check| SC[status_check]
+    IC -->|appointment_book| AB[appointment_book]
+    IC -->|appointment_list| AL[appointment_list]
+    IC -->|appointment_cancel| AC[appointment_cancel]
+    IC -->|document_request| DR[document_request]
+    IC -->|document_status| DS[document_status]
+    IC -->|faq / fee_inquiry / unknown| FAQ[faq_answer]
+    IC -->|complaint| CMP[complaint]
+    IC -->|escalate| ESC[escalate]
 
     SC --> END((END))
     AB --> END
@@ -209,6 +213,34 @@ graph TD
     CMP --> END
     ESC --> END
 ```
+
+## Auth gates, BYOK and the citation gate
+
+- **Auth gates (demo-grade, not production identity).** Public chat
+  callers cannot assert auth/profile/system messages; only a caller
+  with `X-SevaSarthi-Trusted: $TRUSTED_CLIENT_SECRET` (server-side
+  voice provider) may. Citizen-record endpoints (applications,
+  appointments, documents) require the same header when the secret
+  is set, answer only in explicit `SEVASARTHI_DEMO_MODE=true` when
+  it is unset, and otherwise return 403; `DELETE /citizens/{id}`
+  always requires the secret. `/services`, slot listing,
+  `/guest/info` and `POST /handoff` are open (no citizen data;
+  handoff records an audit row and `transferred: false`). Identity
+  verification issues no credential — "authenticated" is
+  conversational state. Design and limits: `docs/AUTH_DESIGN.md`.
+- **BYOK.** Browser chat may send the citizen's own OpenAI key as
+  `X-User-Api-Key`; it is format-validated, bound to that one
+  request, never stored/logged/cached/returned, and does not raise
+  rate limits. No user-chosen model or base URL; voice path and
+  RAG/embeddings are not covered. Detail: `docs/BYOK.md`.
+- **Citation gate.** In `faq_answer`, digit claims (fees, dates,
+  numbers) in the LLM answer must appear in the retrieved sources
+  or the answer is replaced by an unverified-figure reply
+  (`agent/tools/citation_gate.py`). Limits: numbers written as
+  words (the TTS style) are not checked, and a supported value
+  does not prove the sentence around it is correct. The knowledge
+  base itself carries no source/date metadata yet
+  (`docs/CITATION_AUDIT.md`), so grounded does not mean verified.
 
 ## Analytics Pipeline
 

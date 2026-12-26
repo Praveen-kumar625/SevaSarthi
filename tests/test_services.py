@@ -212,18 +212,40 @@ class TestServicesCatalog:
 class TestDataErasure:
     """Test DELETE /citizens/{citizen_id} — citizen data erasure."""
 
-    def test_delete_citizen_removes_all_data(self):
-        # Citizen 2 (Priya) exists in test DB
+    def test_delete_without_trusted_secret_forbidden(self, monkeypatch):
+        monkeypatch.setenv("TRUSTED_CLIENT_SECRET", "test-only-secret")
         r = client.delete("/citizens/2")
+        assert r.status_code == 403
+        # Citizen untouched
+        # Citizen endpoints need the trusted header once a secret is set
+        assert client.get("/applications/2024-IN-0002",
+                          headers={"x-sevasarthi-trusted": "test-only-secret"}).status_code == 200
+
+    def test_delete_citizen_removes_all_data(self, monkeypatch):
+        # Citizen 2 (Priya) exists in test DB; erasure needs the trusted secret
+        monkeypatch.setenv("TRUSTED_CLIENT_SECRET", "test-only-secret")
+        r = client.delete(
+            "/citizens/2", headers={"x-sevasarthi-trusted": "test-only-secret"}
+        )
         assert r.status_code == 200
         data = r.json()
         assert data["citizen_id"] == 2
         assert "deleted_records" in data
 
         # Verify citizen is gone
-        r2 = client.get("/applications/2024-IN-0002")
+        r2 = client.get("/applications/2024-IN-0002",
+                        headers={"x-sevasarthi-trusted": "test-only-secret"})
         assert r2.status_code == 404
 
-    def test_delete_nonexistent_citizen_404(self):
-        r = client.delete("/citizens/99999")
+    def test_delete_nonexistent_citizen_404(self, monkeypatch):
+        monkeypatch.setenv("TRUSTED_CLIENT_SECRET", "test-only-secret")
+        r = client.delete(
+            "/citizens/99999", headers={"x-sevasarthi-trusted": "test-only-secret"}
+        )
         assert r.status_code == 404
+
+    def test_erasure_does_not_leak_into_next_test(self):
+        # Previous test deleted Priya; per-test rollback must restore her.
+        r = client.get("/applications/2024-IN-0002")
+        assert r.status_code == 200
+        assert r.json()["first_name"] == "Priya"

@@ -14,7 +14,7 @@ Aadhaar rules:
 
 Handles voice input edge cases:
 - Spaces/dashes between digits ("123 456 789 012")
-- Partial input ("sonu 9012 ile biten" / "antim 4 ank") → extract_partial_aadhaar()
+- Partial input ("aakhri 9012" / "antim 4 ank") → extract_partial_aadhaar()
 - Repeated digits from correction cleaned by strip
 """
 
@@ -54,7 +54,7 @@ def extract_partial_aadhaar(raw_input: str) -> tuple[str | None, str]:
         return digits, "full"
 
     # "antim X ank" / "antim X hanse" / "last X digits"
-    last_match = re.search(r'(?:antim|last)\s*(\d{2,4})', text)
+    last_match = re.search(r'(?:antim|aakhri|last)\s*(\d{2,4})', text)
     if last_match:
         return last_match.group(1), "last_digits"
 
@@ -91,11 +91,11 @@ def validate_aadhaar(aadhaar: str) -> tuple[bool, str]:
     if len(cleaned) != 12:
         return False, f"Aadhaar must be 12 digits, got {len(cleaned)}"
 
-    if cleaned[0] == "0":
-        return False, "Aadhaar cannot start with 0"
-
     if len(set(cleaned)) == 1:
         return False, "Invalid Aadhaar (all digits same)"
+
+    if cleaned[0] == "0":
+        return False, "Aadhaar cannot start with 0"
 
     # Known placeholder / example values
     if cleaned in ("000000000000", "111111111111", "123456789012", "999999999999"):

@@ -55,6 +55,10 @@ services:
       # (use the real backend URL Render gives you)
       - key: CUSTOM_LLM_URL
         sync: false
+      # Authorises citizen_id service endpoints + trusted chat claims.
+      # Without it those endpoints fail closed (403) by design.
+      - key: TRUSTED_CLIENT_SECRET
+        sync: false
       # Non-secret defaults
       - key: DEFAULT_LANGUAGE
         value: en
@@ -82,6 +86,10 @@ services:
         sync: false
       - key: PINECONE_ELEVENLABS_INDEX
         value: elevenlabs-docs
+      # Without it the dashboard is open to anyone with the link
+      # (it shows a warning). Set a real password here.
+      - key: DASHBOARD_PASSWORD
+        sync: false
       # Same shared PostgreSQL as the backend, so real
       # conversation analytics show here.
       - key: DATABASE_URL

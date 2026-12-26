@@ -23,22 +23,22 @@ class TestNormalizeAadhaarInput:
     # Author: Praveen Kumar Jayswal — Aadhaar normalization
 
     def test_clean_digits(self):
-        assert normalize_aadhaar_input("123456789012") == "123456789012"
+        assert normalize_aadhaar_input("234567890123") == "234567890123"
 
     def test_spaces(self):
-        assert normalize_aadhaar_input("1234 5678 9012") == "123456789012"
+        assert normalize_aadhaar_input("2345 6789 0123") == "234567890123"
 
     def test_dashes(self):
-        assert normalize_aadhaar_input("1234-5678-9012") == "123456789012"
+        assert normalize_aadhaar_input("2345-6789-0123") == "234567890123"
 
     def test_mixed_separators(self):
-        assert normalize_aadhaar_input("1234 5678-9012") == "123456789012"
+        assert normalize_aadhaar_input("2345 6789-0123") == "234567890123"
 
     def test_with_text(self):
-        assert normalize_aadhaar_input("mera aadhaar number 123456789012") == "123456789012"
+        assert normalize_aadhaar_input("mera aadhaar number 234567890123") == "234567890123"
 
     def test_with_hindi_text(self):
-        assert normalize_aadhaar_input("mera aadhaar number 123 45 678 90 12 hai") == "123456789012"
+        assert normalize_aadhaar_input("mera aadhaar number 234 56 789 01 23 hai") == "234567890123"
 
 
 class TestExtractPartialAadhaar:
@@ -47,14 +47,14 @@ class TestExtractPartialAadhaar:
     # Author: Praveen Kumar Jayswal — partial extraction
 
     def test_full_number(self):
-        digits, hint = extract_partial_aadhaar("123456789012")
+        digits, hint = extract_partial_aadhaar("234567890123")
         assert hint == "full"
-        assert digits == "123456789012"
+        assert digits == "234567890123"
 
     def test_last_digits(self):
-        digits, hint = extract_partial_aadhaar("aakhri 9012 se khatam")
+        digits, hint = extract_partial_aadhaar("aakhri 0123 se khatam")
         assert hint == "last_digits"
-        assert digits == "9012"
+        assert digits == "0123"
 
     def test_antim_digits(self):
         digits, hint = extract_partial_aadhaar("antim 4567")
@@ -62,9 +62,9 @@ class TestExtractPartialAadhaar:
         assert digits == "4567"
 
     def test_first_digits(self):
-        digits, hint = extract_partial_aadhaar("pehle 1234")
+        digits, hint = extract_partial_aadhaar("pehle 2345")
         assert hint == "first_digits"
-        assert digits == "1234"
+        assert digits == "2345"
 
     def test_partial_digits(self):
         digits, hint = extract_partial_aadhaar("12345")
@@ -126,7 +126,7 @@ class TestDateNormalization:
     def test_invalid_format(self):
         date, err = normalize_date("pandrah maarch unnis sau nabbe")
         assert date is None
-        assert "समझ" in err or "anlayamadim" in err.lower()
+        assert "तारीख का प्रारूप समझ नहीं आया" in err
 
     def test_all_hindi_months(self):
         months = {

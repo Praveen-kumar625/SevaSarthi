@@ -11,17 +11,17 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from agent.state import AgentState
 from agent.logging_config import get_logger
-from agent.nodes.utils import mark_completed, get_honorific
+from agent.nodes.utils import mark_completed, get_honorific, api_base, trusted_headers
 
 logger = get_logger(__name__)
 
-API_BASE = "http://localhost:8080"
+API_BASE = api_base()
 
 DOCUMENT_TYPES = {
     "birth_certificate": {
         "hi": "जन्म प्रमाण पत्र",
         "en": "birth certificate",
-        "keywords_hi": ["जन्म", "जन्म प्रमाण पत्र"],
+        "keywords_hi": ["जन्म", "जन्म प्रमाण पत्र", "janm"],
         "keywords_en": ["birth", "birth certificate"],
     },
     "residence_cert": {
@@ -40,7 +40,7 @@ DOCUMENT_TYPES = {
         "hi": "चरित्र प्रमाण पत्र",
         "en": "criminal record",
         "keywords_hi": ["चरित्र प्रमाण पत्र", "पुलिस सत्यापन"],
-        "keywords_en": ["criminal", "criminal record"],
+        "keywords_en": ["criminal", "criminal record", "police verification"],
     },
 }
 
@@ -58,8 +58,9 @@ def _detect_document_type(messages: list, language: str) -> str | None:
             continue
         normalized = _normalize(msg.content)
         for doc_type, info in DOCUMENT_TYPES.items():
-            key = "keywords_hi" if language != "en" else "keywords_en"
-            for keyword in info[key]:
+            # Both keyword sets, as in appointment_book: a Hindi
+            # speaker may say "birth certificate" in English.
+            for keyword in info["keywords_hi"] + info["keywords_en"]:
                 if _normalize(keyword) in normalized:
                     return doc_type
     return None
@@ -72,7 +73,7 @@ def _request_via_api(citizen_id: int, document_type: str) -> dict | None:
             "citizen_id": citizen_id,
             "document_type": document_type,
         }
-        r = httpx.post(f"{API_BASE}/documents/request", json=payload, timeout=5.0)
+        r = httpx.post(f"{API_BASE}/documents/request", json=payload, headers=trusted_headers(), timeout=5.0)
         if r.status_code == 200:
             return r.json()
         logger.warning(f"Document API returned {r.status_code}: {r.text}")
@@ -88,7 +89,9 @@ def document_request(state: AgentState) -> dict:
     language = state.get("language", "en")
     messages = state.get("messages", [])
 
-    if not profile:
+    if not profile or not profile.get("citizen_id"):
+        # A profile without citizen_id cannot request: ask for
+        # verification instead of calling the API with None.
         msg = ("I need to verify your identity before processing a document request."
                if language == "en" else
                "दस्तावेज़ के अनुरोध से पहले मुझे आपकी पहचान की पुष्टि करनी होगी।")

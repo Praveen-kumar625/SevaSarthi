@@ -2,25 +2,22 @@
 LangGraph agent workflow for citizen services.
 
 Graph structure:
-  START → entry_router → [service nodes] → END
-                 ↓
-         (workflow_node set → direct to node)
-         (workflow_node not set → intent_classify → service_router → node)
+  START → intent_classify → [service node chosen by intent] → END
 
-ElevenLabs Workflow handles: routing between conversation phases (auth, service selection).
-LangGraph handles: node-level intelligence (tool chaining, RAG, API orchestration).
+The ElevenLabs workflow_node ([NODE:xxx] marker) is kept in state for
+analytics but does not choose the node: intent_classify always decides,
+so a topic change is handled even if the workflow is stuck on one node.
+There is no service_router step — its reply would be discarded, since
+the server speaks only the last message (see agent/nodes/service_router.py).
 """
-
-from typing import Literal
 
 from dotenv import load_dotenv
 load_dotenv()
 
 from langgraph.graph import END, START, StateGraph
 
-from agent.state import AgentState, Intent
+from agent.state import AgentState
 from agent.nodes.intent_classify import intent_classify
-from agent.nodes.service_router import service_router
 from agent.nodes.status_check import status_check
 from agent.nodes.appointment_book import appointment_book
 from agent.nodes.document_request import document_request
@@ -48,35 +45,19 @@ WORKFLOW_NODES = {
 
 
 def entry_router(state: AgentState) -> str:
-    """First routing decision: use workflow node if set, otherwise intent_classify.
+    """Always classify intent first, whatever workflow_node says.
 
-    When ElevenLabs workflow sets [NODE:xxx] in system prompt, we skip
-    intent classification and route directly to the target node.
-    This lets ElevenLabs handle high-level routing while LangGraph
-    handles node-level intelligence.
-
-    Special case: service_router means "figure out what the user wants"
-    — route to intent_classify so LLM can determine from conversation history.
-
-    For all other workflow nodes, we still run intent_classify first.
-    If the classified intent matches the workflow node, we go there.
-    If it doesn't (user changed topic), we go to the correct node.
-    This handles the case where workflow backward edges don't trigger
-    with Custom LLM — LangGraph handles topic changes internally.
+    workflow_node is deliberately not honoured as a direct route: the
+    ElevenLabs workflow can be stuck on one node while the citizen has
+    changed topic, and classification from conversation history is what
+    catches that. Making workflow_node authoritative is a design
+    decision for Praveen, not a silent change here.
     """
-    workflow_node = state.get("workflow_node")
-    if workflow_node and workflow_node in WORKFLOW_NODES:
-        # Always run through intent_classify — it will determine
-        # the correct node even if workflow is stuck on one node
-        pass
     return "intent_classify"
 
 
 def route_by_intent(state: AgentState) -> str:
-    """Conditional edge: route to service node based on classified intent.
-
-    Only used when workflow_node is not set (fallback / direct API calls).
-    """
+    """Conditional edge after intent_classify: service node by intent."""
     intent = state.get("current_intent", "unknown")
 
     routing = {
@@ -107,7 +88,6 @@ def build_graph(checkpointer=None):
 
     # --- Add nodes ---
     builder.add_node("intent_classify", intent_classify)
-    builder.add_node("service_router", service_router)
     builder.add_node("status_check", status_check)
     builder.add_node("appointment_book", appointment_book)
     builder.add_node("document_request", document_request)
@@ -118,12 +98,9 @@ def build_graph(checkpointer=None):
     builder.add_node("appointment_cancel", appointment_cancel)
     builder.add_node("document_status", document_status)
 
-    # --- Entry point: workflow node or intent classify ---
+    # --- Entry: always intent classify, then straight to the service node ---
     builder.add_conditional_edges(START, entry_router)
-
-    # --- Intent classify fallback path ---
-    builder.add_edge("intent_classify", "service_router")
-    builder.add_conditional_edges("service_router", route_by_intent)
+    builder.add_conditional_edges("intent_classify", route_by_intent)
 
     # --- All service nodes end after completing ---
     for node in ["status_check", "appointment_book", "appointment_list",

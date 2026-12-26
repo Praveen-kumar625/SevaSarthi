@@ -2,15 +2,17 @@
 
 Author: Praveen Kumar Jayswal
 
+> Demo timing, not verified against an official source. Real hours vary by office; confirm with the concerned office or official portal before visiting. Canonical demo value: `data/canonical_facts.json`.
+
 ## Weekly Schedule
 
 | Day | Office Hours | Appointment Slots |
 |-----------|-----------------------|-----------------------|
-| Monday | 10:00 – 17:00 | 10:30 – 16:30 |
-| Tuesday | 10:00 – 17:00 | 10:30 – 16:30 |
-| Wednesday | 10:00 – 17:00 | 10:30 – 16:30 |
-| Thursday | 10:00 – 17:00 | 10:30 – 16:30 |
-| Friday | 10:00 – 17:00 | 10:30 – 16:30 |
+| Monday | 09:00 – 17:00 | 10:30 – 16:30 |
+| Tuesday | 09:00 – 17:00 | 10:30 – 16:30 |
+| Wednesday | 09:00 – 17:00 | 10:30 – 16:30 |
+| Thursday | 09:00 – 17:00 | 10:30 – 16:30 |
+| Friday | 09:00 – 17:00 | 10:30 – 16:30 |
 | Saturday | 10:00 – 13:00 (some offices) | 10:30 – 12:30 |
 | Sunday | Closed | – |
 
