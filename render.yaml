@@ -1,0 +1,78 @@
+# SevaSarthi — Render Blueprint
+# Author: Praveen Kumar Jayswal
+#
+# Two free web services: FastAPI backend (LangGraph agent + citizen API)
+# and Streamlit analytics dashboard.
+#
+# Deploy: Render Dashboard -> New -> Blueprint -> select this repo.
+# Render will ask for the sync:false values below during setup.
+# Enter secrets only in the Render dashboard, never in chat or in git.
+#
+# Free tier notes:
+# - Services sleep after inactivity; first request can take about 50 seconds.
+# - Disk is ephemeral: the SQLite database resets on restart/redeploy.
+#   Seed data is recreated on every backend start (seed is idempotent).
+# - Backend and dashboard have separate disks, so the dashboard does not
+#   see backend conversation logs on the free tier. For shared data,
+#   point both DATABASE_URL values at one PostgreSQL database.
+
+services:
+  # --- Backend: LangGraph agent as OpenAI-compatible Custom LLM ---
+  - type: web
+    name: sevasarthi-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # Seed first (safe to repeat: skips if citizens already exist),
+    # then start the server on Render's $PORT.
+    startCommand: python -m api.seed_data && uvicorn agent.server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Secrets — enter in Render dashboard only
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ELEVENLABS_API_KEY
+        sync: false
+      - key: ELEVENLABS_AGENT_ID
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: PINECONE_INDEX_NAME
+        sync: false
+      - key: PINECONE_ELEVENLABS_INDEX
+        sync: false
+      # Set after first deploy to: https://sevasarthi-backend.onrender.com/v1/chat/completions
+      # (use the real backend URL Render gives you)
+      - key: CUSTOM_LLM_URL
+        sync: false
+      # Non-secret defaults
+      - key: DEFAULT_LANGUAGE
+        value: en
+      - key: LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL
+        value: sqlite:///data/citizens.db
+
+  # --- Dashboard: Streamlit analytics ---
+  - type: web
+    name: sevasarthi-dashboard
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run dashboard/app.py --server.port $PORT --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      # Optional, only for the AI Insights page
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: PINECONE_API_KEY
+        sync: false
+      - key: PINECONE_ELEVENLABS_INDEX
+        value: elevenlabs-docs
+      # Free tier: separate disk from backend, so analytics start empty.
+      # Point this at the same PostgreSQL as the backend for real data.
+      - key: DATABASE_URL
+        value: sqlite:///data/citizens.db

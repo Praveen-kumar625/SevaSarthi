@@ -67,22 +67,151 @@ follow-up appointment and ask a question in the same conversation.
 6. **Safe fallback.** If one part fails, the system degrades in steps instead of
    cutting the call. The citizen always gets some help, or a human handoff.
 
-## Architecture
+## Architecture — Seva Yatra, awaaz se seva tak
+
+SevaSarthi is built like a journey with six stops. The citizen only speaks.
+Every stop after that is the system's job, not the citizen's.
 
 ```mermaid
-graph LR
-    Citizen([Citizen<br/>Phone]) <--> ElevenLabs[ElevenLabs Voice Layer<br/>STT • TTS • Workflow Auth Gate<br/>Language Detection]
-    ElevenLabs <-->|Custom LLM<br/>FastAPI + SSE| Agent[LangGraph Agent<br/>11-node graph]
-    Agent --> GovAPI[Gov Backend<br/>FastAPI + SQLite]
-    Agent --> Pinecone[(Pinecone Vector Store<br/>Gov KB + ElevenLabs Docs)]
-    Agent --> Dashboard[Streamlit Dashboard<br/>9 analytics pages]
+flowchart TB
+    subgraph Y1["1 · AWAAZ — the citizen speaks"]
+        CIT["Citizen<br/>phone or browser widget"]
+        LANG["Indian English first<br/>Hindi second"]
+        CIT --- LANG
+    end
 
-    style Citizen fill:#e1f5ff,stroke:#01579b,color:#000
-    style ElevenLabs fill:#fff4e1,stroke:#e65100,color:#000
-    style Agent fill:#e8f5e9,stroke:#1b5e20,color:#000
-    style GovAPI fill:#f3e5f5,stroke:#4a148c,color:#000
-    style Pinecone fill:#fce4ec,stroke:#880e4f,color:#000
-    style Dashboard fill:#fff9c4,stroke:#f57f17,color:#000
+    subgraph Y2["2 · VOICE LAYER — ElevenLabs"]
+        STT["Speech to text"]
+        LD["Language detection<br/>and voice switching"]
+        WF["Workflow engine<br/>fixed routing, not model guess"]
+        NKB["Native knowledge base<br/>common questions, no login needed"]
+        TTS["Text to speech<br/>respectful ji tone"]
+        BKP["Backup model fallback<br/>if our server is down"]
+    end
+
+    subgraph Y3["3 · SURAKSHA — identity check, rule-based"]
+        AUTH["Dispatch tool<br/>POST /auth/verify/webhook"]
+        CRED["Last 4 digits of Aadhaar<br/>plus date of birth<br/>plus father name initial"]
+        HASH["Aadhaar stored as SHA-256 hash<br/>never the full number"]
+        AUDIT["Audit trail<br/>every attempt recorded"]
+        RETRY["Auth retry<br/>simple guidance, no dead end"]
+    end
+
+    subgraph Y4["4 · SAMAJH — LangGraph agent brain"]
+        PROXY["FastAPI Custom LLM proxy<br/>POST /v1/chat/completions"]
+        SSE["Sentence-wise SSE streaming<br/>natural speech, low delay"]
+        CB["Circuit breaker<br/>3 failures, 60 second cooldown<br/>then direct model fallback"]
+        PII["PII-redacted logging<br/>personal data removed"]
+        IC["intent_classify<br/>reads full conversation"]
+        SR["service_router<br/>right node, even if topic changes"]
+        subgraph NODES["9 service nodes"]
+            SC["status_check"]
+            AB["appointment_book"]
+            AL["appointment_list"]
+            AC["appointment_cancel"]
+            DR["document_request"]
+            DS["document_status"]
+            FAQ["faq_answer"]
+            CMP["complaint"]
+            ESC["escalate<br/>human handoff"]
+        end
+        CHAIN["Deterministic tool chaining<br/>more documents needed means<br/>document list is fetched itself<br/>rejected means appeal guidance itself"]
+    end
+
+    subgraph Y5["5 · SEVA AUR GYAAN — backend and knowledge"]
+        API["Mock government backend<br/>FastAPI services API"]
+        DB[("SQLite demo<br/>PostgreSQL ready<br/>citizens, applications,<br/>appointments, documents, logs")]
+        RAG["RAG retriever<br/>language and category filters"]
+        PIN[("Pinecone vector store<br/>English and Hindi<br/>knowledge documents")]
+        KB["Knowledge base files<br/>passport, ID card, driving licence,<br/>civil registry, general"]
+        EMB["Chunk, embed, upsert<br/>OpenAI embeddings"]
+        TW["Twilio webhook<br/>optional phone entry"]
+    end
+
+    subgraph Y6["6 · NAZAR — analytics dashboard"]
+        DASH["Streamlit dashboard<br/>9 pages"]
+        PAGES["Overview · Intents and Performance<br/>Auth and Language · Knowledge Gaps<br/>Conversation Flows · Node Details<br/>System Health · AI Insights · Logs"]
+        DASH --- PAGES
+    end
+
+    CIT -->|"speaks"| STT
+    STT --> LD --> WF
+    WF -->|"common question"| NKB
+    NKB -->|"answer without login"| TTS
+    WF -->|"personal work"| CRED --> AUTH
+    AUTH --> HASH
+    AUTH --> AUDIT
+    AUTH -->|"not verified"| RETRY --> WF
+    AUTH -->|"verified"| PROXY
+    PROXY --> CB
+    CB -->|"healthy"| IC --> SR
+    CB -->|"degraded"| BKP
+    BKP --> TTS
+    SR --> SC & AB & AL & AC & DR & DS & FAQ & CMP & ESC
+    SC --> CHAIN
+    CHAIN --> RAG
+    FAQ --> RAG
+    RAG --> PIN
+    KB --> EMB --> PIN
+    SC & AB & AL & AC & DR & DS --> API
+    CMP --> API
+    ESC -->|"handoff record"| DB
+    API --> DB
+    PROXY --> PII --> DB
+    PROXY --> SSE --> TTS
+    TTS -->|"speaks back"| CIT
+    TW -.->|"optional"| WF
+    DB --> DASH
+
+    classDef citizen fill:#fdf6e3,stroke:#b58900,color:#073642,stroke-width:2px
+    classDef voice fill:#eef2f7,stroke:#1d3557,color:#1d3557
+    classDef safe fill:#f7ead7,stroke:#9a6b1f,color:#4a3410
+    classDef brain fill:#e9f2ec,stroke:#2d6a4f,color:#14342b
+    classDef data fill:#f3eef8,stroke:#5a4a7a,color:#2e2445
+    classDef nazar fill:#fdf6e3,stroke:#b58900,color:#073642
+    class CIT,LANG citizen
+    class STT,LD,WF,NKB,TTS,BKP voice
+    class AUTH,CRED,HASH,AUDIT,RETRY safe
+    class PROXY,SSE,CB,PII,IC,SR,SC,AB,AL,AC,DR,DS,FAQ,CMP,ESC,CHAIN brain
+    class API,DB,RAG,PIN,KB,EMB,TW data
+    class DASH,PAGES nazar
+```
+
+### One call, step by step
+
+```mermaid
+sequenceDiagram
+    actor Citizen
+    participant Voice as ElevenLabs voice layer
+    participant Auth as Identity check
+    participant Proxy as FastAPI Custom LLM proxy
+    participant Agent as LangGraph agent
+    participant API as Services backend
+    participant RAG as Pinecone RAG
+    participant DB as Database and logs
+
+    Citizen->>Voice: "What is the status of my passport application?"
+    Voice->>Voice: Speech to text, language detected
+    Voice->>Auth: Last 4 Aadhaar digits, date of birth, father initial
+    Auth->>DB: Check hashed record, write audit entry
+    DB-->>Auth: Verified citizen
+    Auth-->>Voice: Verified, personal services open
+    Voice->>Proxy: Full conversation history
+    Proxy->>Agent: intent_classify, then service_router
+    Agent->>API: Get citizen applications
+    API->>DB: Read application status
+    DB-->>API: Status found
+    alt More documents are needed
+        Agent->>RAG: Fetch required document list itself
+        RAG-->>Agent: Documents in citizen language
+    else Application is rejected
+        Agent->>RAG: Fetch appeal guidance itself
+        RAG-->>Agent: Appeal steps in citizen language
+    end
+    Agent-->>Proxy: Clear answer with next step
+    Proxy->>DB: Log intent, timing, node, tool chain
+    Proxy-->>Voice: Sentence-wise SSE stream
+    Voice-->>Citizen: Spoken answer, respectful ji tone
 ```
 
 Detailed design with sequence diagrams: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
