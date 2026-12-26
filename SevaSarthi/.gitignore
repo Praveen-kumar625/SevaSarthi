@@ -1,0 +1,39 @@
+# Environment
+.env
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Data
+*.pkl
+*.parquet
+*.db
+data/last_system_prompt.txt
+
+# Private docs
+docs/demo_script.md
+
+# External documentation (not ours)
+elevenlabs_documentations/
