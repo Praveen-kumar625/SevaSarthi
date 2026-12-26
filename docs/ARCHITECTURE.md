@@ -228,10 +228,13 @@ graph TD
   handoff records an audit row and `transferred: false`). Identity
   verification issues no credential — "authenticated" is
   conversational state. Design and limits: `docs/AUTH_DESIGN.md`.
-- **BYOK.** Browser chat may send the citizen's own OpenAI key as
-  `X-User-Api-Key`; it is format-validated, bound to that one
-  request, never stored/logged/cached/returned, and does not raise
-  rate limits. No user-chosen model or base URL; voice path and
+- **BYOK.** Browser chat may send the citizen's own key as
+  `X-User-Api-Key` with `X-User-Api-Provider` (OpenAI, Google
+  Gemini, Anthropic Claude or OpenRouter — server allowlist of
+  provider endpoints/models, like AURORA's picker); it is
+  format-validated, bound to that one request, never
+  stored/logged/cached/returned, and does not raise rate limits.
+  No user-chosen model or base URL; voice path and
   RAG/embeddings are not covered. Detail: `docs/BYOK.md`.
 - **Citation gate.** In `faq_answer`, digit claims (fees, dates,
   numbers) in the LLM answer must appear in the retrieved sources

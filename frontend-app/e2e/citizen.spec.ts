@@ -128,18 +128,21 @@ test('long word does not overflow bubble', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(1);
 });
 
-test('BYOK key is masked, sent as header only, and clearable', async ({ page }) => {
+test('BYOK provider + key masked, sent as headers only, and clearable', async ({ page }) => {
   const fakeKey = 'sk-proj-FAKEfakeFAKEfake1234';
   let seenHeader = '';
+  let seenProvider = '';
   let seenBody = '';
   await page.route('**/v1/chat/completions', async (route) => {
     seenHeader = route.request().headers()['x-user-api-key'] ?? '';
+    seenProvider = route.request().headers()['x-user-api-provider'] ?? '';
     seenBody = route.request().postData() ?? '';
     await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sseBody('Theek hai ji.') });
   });
   await page.goto('/');
   await page.getByText(/Use your own API key/).click();
-  await page.getByLabel(/Your OpenAI API key/).fill(fakeKey);
+  await page.getByLabel(/AI provider/).selectOption('gemini');
+  await page.getByLabel(/Your API key/).fill(fakeKey);
   await page.getByRole('button', { name: 'Save key' }).click();
   // Only the masked form is shown; the full key never re-renders.
   await expect(page.getByText(/••••1234/).first()).toBeVisible();
@@ -148,6 +151,7 @@ test('BYOK key is masked, sent as header only, and clearable', async ({ page }) 
   await page.getByRole('button', { name: 'Send' }).click();
   await expect(page.getByRole('log').getByText(/Theek hai ji/)).toBeVisible();
   expect(seenHeader).toBe(fakeKey);
+  expect(seenProvider).toBe('gemini');
   expect(seenBody).not.toContain(fakeKey);
   await page.getByRole('button', { name: 'Clear key' }).click();
   await expect(page.getByText(/No key saved/)).toBeVisible();

@@ -13,7 +13,16 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { ByokKeyError, RateLimitError, TimeoutError, streamChat, type ChatMessage } from './api';
-import { clearByokKey, isValidByokKey, loadByokKey, maskByokKey, saveByokKey } from './byok';
+import {
+  BYOK_PROVIDERS,
+  byokProviderLabel,
+  clearByokKey,
+  isValidByokKey,
+  loadByok,
+  maskByokKey,
+  saveByokKey,
+  type ByokProvider,
+} from './byok';
 import { SPEECH_LANG, STRINGS, type Lang } from './i18n';
 import { getSpeechRecognition, speak, stopSpeaking, type SpeechRecognitionLike } from './speech';
 
@@ -55,9 +64,12 @@ export default function App() {
   // BYOK: only the masked form is kept in UI state; the full key
   // stays in localStorage and is read by api.ts per request.
   const [byokInput, setByokInput] = useState('');
+  const [byokProvider, setByokProvider] = useState<ByokProvider>(
+    () => loadByok()?.provider ?? 'openai',
+  );
   const [byokMask, setByokMask] = useState<string | null>(() => {
-    const saved = loadByokKey();
-    return saved ? maskByokKey(saved) : null;
+    const saved = loadByok();
+    return saved ? maskByokKey(saved.key) : null;
   });
 
   const historyRef = useRef<ChatMessage[]>([]);
@@ -290,13 +302,13 @@ export default function App() {
 
   const saveByok = () => {
     const value = byokInput.trim();
-    if (!isValidByokKey(value) || !saveByokKey(value)) {
+    if (!isValidByokKey(value) || !saveByokKey(value, undefined, byokProvider)) {
       setStatus(t.byokInvalid);
       return;
     }
     setByokMask(maskByokKey(value));
     setByokInput('');
-    setStatus(`${t.byokSaved} ${maskByokKey(value)}`);
+    setStatus(`${t.byokSaved} ${byokProviderLabel(byokProvider)} ${maskByokKey(value)}`);
   };
 
   const clearByok = () => {
@@ -401,12 +413,29 @@ export default function App() {
           </summary>
           <p id="byok-warning" className="mt-1 text-[15px] leading-relaxed">{t.byokWarning}</p>
           <p id="byok-state" className="mt-2 text-[15px]">
-            {byokMask ? `${t.byokSaved} ${byokMask}` : t.byokNone}
+            {byokMask ? `${t.byokSaved} ${byokProviderLabel(byokProvider)} ${byokMask}` : t.byokNone}
           </p>
           <div className="mt-2 flex flex-wrap items-end gap-2 pb-2">
+            <div>
+              <label htmlFor="byok-provider" className="font-semibold">
+                {t.byokProviderLabel}
+              </label>
+              <select
+                id="byok-provider"
+                value={byokProvider}
+                onChange={(e) => setByokProvider(e.target.value as ByokProvider)}
+                className="mt-1 block min-h-touch rounded-xl border border-[#b9ad8d] bg-white px-4 py-2 text-base text-navy"
+              >
+                {BYOK_PROVIDERS.map((provider) => (
+                  <option key={provider.id} value={provider.id}>
+                    {provider.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="min-w-[220px] flex-1">
               <label htmlFor="byok-key" className="font-semibold">
-                {t.byokLabel}
+                {`${t.byokLabel} (${byokProviderLabel(byokProvider)})`}
               </label>
               <input
                 id="byok-key"

@@ -14,7 +14,7 @@ Recognisers:
 - Indian mobile: 10 digits starting 6-9, optional +91 / 91 / 0 prefix.
 - Date of birth: D/M/YYYY (also dot/dash separators) and
   "1 January 1990" word form, year kept.
-- API keys (BYOK): sk- style provider keys and header/assignment
+- API keys (BYOK): sk- / AIza style provider keys and header/assignment
   forms (X-User-Api-Key:, api_key=, quoted/JSON assignments,
   Authorization: Bearer ..., a bare Bearer token), masked in
   full — not even the last 4 are kept in logs.
@@ -143,7 +143,9 @@ _PATTERNS = (
     ),
     (
         "api_key",
-        re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_\-]{8,}"),
+        # sk-... covers OpenAI, Anthropic (sk-ant-) and OpenRouter
+        # (sk-or-); AIza... is the Google Gemini key shape.
+        re.compile(r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{20,})"),
         _mask_api_key,
     ),
     (

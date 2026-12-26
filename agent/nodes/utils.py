@@ -70,7 +70,8 @@ _llm_cache: dict = {}
 
 # --- BYOK: the citizen's own API key, for one request only ---
 #
-# The chat endpoint validates the X-User-Api-Key header and sets this
+# The chat endpoint validates the X-User-Api-Key and
+# X-User-Api-Provider headers and sets this
 # contextvar for the duration of that request's stream; graph nodes
 # keep calling get_llm() unchanged and pick the key up from here.
 # Contextvars propagate through LangGraph's sync-node executor and
@@ -81,6 +82,66 @@ _llm_cache: dict = {}
 _user_api_key: contextvars.ContextVar = contextvars.ContextVar(
     "sevasarthi_user_api_key", default=None
 )
+_user_api_provider: contextvars.ContextVar = contextvars.ContextVar(
+    "sevasarthi_user_api_provider", default=None
+)
+
+# Server-side allowlist, same provider idea as AURORA's settings
+# picker: the citizen chooses a provider and pastes that provider's
+# key, but never a model or base URL. Every base URL below is the
+# provider's own OpenAI-compatible endpoint, fixed here, so the
+# citizen's key can only ever be sent to the provider they picked
+# (no SSRF / key-exfiltration route). Model defaults follow
+# AURORA's PROVIDER_INFO where SevaSarthi has no tuned default of
+# its own; OpenAI keeps the tuned gpt-4o / gpt-4o-mini pair.
+BYOK_PROVIDERS = {
+    "openai": {
+        "label": "OpenAI",
+        "model": "gpt-4o",
+        "fallback_model": "gpt-4o-mini",
+        "base_url": None,
+    },
+    "gemini": {
+        "label": "Google Gemini",
+        "model": "gemini-3-flash-preview",
+        "fallback_model": "gemini-3-flash-preview",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    },
+    "anthropic": {
+        "label": "Anthropic Claude",
+        "model": "claude-haiku-4-5-20251001",
+        "fallback_model": "claude-haiku-4-5-20251001",
+        "base_url": "https://api.anthropic.com/v1/",
+    },
+    "openrouter": {
+        "label": "OpenRouter",
+        "model": "deepseek/deepseek-chat",
+        "fallback_model": "deepseek/deepseek-chat",
+        "base_url": "https://openrouter.ai/api/v1",
+    },
+}
+
+# Friendly names a citizen might send; canonical id is the key.
+_PROVIDER_ALIASES = {"google": "gemini", "claude": "anthropic"}
+
+
+def validate_user_api_provider(raw: str | None, *, has_key: bool) -> str | None:
+    """Normalise the X-User-Api-Provider header.
+
+    No key = no provider (server key path), whatever was sent.
+    Key without a provider = OpenAI, so keys saved by the earlier
+    OpenAI-only UI keep working. Unknown provider raises ValueError
+    without echoing the supplied value.
+    """
+    if not has_key:
+        return None
+    provider = (raw or "").strip().lower()
+    if not provider:
+        return "openai"
+    provider = _PROVIDER_ALIASES.get(provider, provider)
+    if provider not in BYOK_PROVIDERS:
+        raise ValueError("unknown user api provider")
+    return provider
 
 # 10-300 chars, no whitespace. Covers OpenAI-style keys
 # (sk-..., sk-proj-...) and similar provider tokens; anything with
@@ -105,21 +166,38 @@ def validate_user_api_key(raw: str | None) -> str | None:
     return key
 
 
-def set_user_api_key(key: str | None):
-    """Bind a validated user key to this request context.
+def set_user_api_key(key: str | None, provider: str | None = None):
+    """Bind a validated user key + provider to this request context.
 
     Returns the token the caller must pass to reset_user_api_key()
-    when the request finishes.
+    when the request finishes. A key with no provider means OpenAI
+    (keys saved before the provider picker existed).
     """
-    return _user_api_key.set(key)
+    if key and provider is None:
+        provider = "openai"
+    return (_user_api_key.set(key), _user_api_provider.set(provider))
 
 
 def reset_user_api_key(token) -> None:
-    _user_api_key.reset(token)
+    key_token, provider_token = token
+    _user_api_key.reset(key_token)
+    _user_api_provider.reset(provider_token)
 
 
 def get_user_api_key() -> str | None:
     return _user_api_key.get()
+
+
+def get_user_api_provider() -> str | None:
+    """Canonical BYOK provider id for this request, or None."""
+    if not _user_api_key.get():
+        return None
+    return _user_api_provider.get() or "openai"
+
+
+def byok_provider_config(provider: str | None) -> dict:
+    """Allowlisted model/base_url for a provider id (default OpenAI)."""
+    return BYOK_PROVIDERS.get(provider or "openai", BYOK_PROVIDERS["openai"])
 
 
 def get_llm(temperature: float = 0, api_key: str | None = None):
@@ -141,7 +219,18 @@ def get_llm(temperature: float = 0, api_key: str | None = None):
     if user_key:
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model="gpt-4o", temperature=temperature, api_key=user_key)
+        # Explicit api_key argument = OpenAI; contextvar key carries
+        # the citizen's chosen provider from the allowlist above.
+        provider = None if api_key else get_user_api_provider()
+        config = byok_provider_config(provider)
+        kwargs = {
+            "model": config["model"],
+            "temperature": temperature,
+            "api_key": user_key,
+        }
+        if config["base_url"]:
+            kwargs["base_url"] = config["base_url"]
+        return ChatOpenAI(**kwargs)
     if temperature not in _llm_cache:
         if not os.getenv("OPENAI_API_KEY", "").strip():
             raise RuntimeError(

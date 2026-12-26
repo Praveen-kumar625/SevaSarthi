@@ -1,19 +1,27 @@
 # BYOK — citizen's own API key
 
-Status: implemented 26 Dec 2026 (this cycle). No push/deploy in this cycle.
-Idea (Praveen): like AURORA, the user may paste their own cloud API key
-so chat usage is billed to their account instead of the server's key.
+Status: implemented 26 Dec 2026; multi-provider picker added
+27 Dec 2026. Idea (Praveen): like AURORA, the user may paste their
+own cloud API key so chat usage is billed to their account instead
+of the server's key — not only OpenAI, also Google, Claude etc.,
+same to same like AURORA.
 
 ## Decision
 
-Key-only BYOK for the browser chat surfaces:
+Provider + key BYOK for the browser chat surfaces:
 
-- The citizen pastes an **OpenAI API key** in a settings section
-  (Hindi/English). It is saved **only in that browser's localStorage**
-  under `sevasarthi_byok_key`, shown masked (last 4 only), with a
-  clear button and a plain warning (see Risks).
-- Each chat request sends it as the **`X-User-Api-Key` header** —
-  never in the JSON body, chat history, URL, or analytics.
+- The citizen picks a provider — **OpenAI, Google Gemini,
+  Anthropic Claude or OpenRouter** (same choices as AURORA's
+  settings picker) — and pastes that provider's API key in a
+  settings section (Hindi/English). Key and provider are saved
+  **only in that browser's localStorage** under
+  `sevasarthi_byok_key` / `sevasarthi_byok_provider`, shown masked
+  (provider name + last 4 only), with a clear button that removes
+  both and a plain warning (see Risks). A key saved before the
+  picker existed has no provider stored and still means OpenAI.
+- Each chat request sends them as the **`X-User-Api-Key` and
+  `X-User-Api-Provider` headers** — never in the JSON body, chat
+  history, URL, or analytics.
 - The backend validates the format, binds the key to that one
   request, uses it for the LLM calls of that request, then drops it.
   **The server never stores, logs, caches, or returns the key.**
@@ -23,15 +31,22 @@ Key-only BYOK for the browser chat surfaces:
 
 Deliberately **not** offered: user-chosen model or base URL.
 
-- Model stays the server default (`gpt-4o` in graph nodes,
-  `gpt-4o-mini` in the Level 1 fallback). A user-picked model is a
-  billing surprise and can break node prompts tuned for one model.
+- Model stays the server default per provider (`BYOK_PROVIDERS` in
+  `agent/nodes/utils.py`): OpenAI `gpt-4o` (Level 1 fallback
+  `gpt-4o-mini`), Google Gemini `gemini-3-flash-preview`, Anthropic
+  Claude `claude-haiku-4-5-20251001`, OpenRouter
+  `deepseek/deepseek-chat` — the last three follow AURORA's
+  `PROVIDER_INFO` defaults. A user-picked model is a billing
+  surprise and can break node prompts tuned for one model.
 - A user-picked base URL would make the server call an arbitrary
   address with the citizen's key attached — an SSRF hole and a key
-  exfiltration route. That also means "OpenAI-compatible" providers
-  other than OpenAI itself do **not** work yet; the UI honestly says
-  "Your OpenAI API key". Supporting another provider later needs a
-  server-side allowlist of provider base URLs, not free text.
+  exfiltration route. Instead each provider's own
+  OpenAI-compatible endpoint is fixed in the server allowlist
+  (Gemini `generativelanguage.googleapis.com/v1beta/openai/`,
+  Anthropic `api.anthropic.com/v1/`, OpenRouter
+  `openrouter.ai/api/v1`), so a key can only ever be sent to the
+  provider the citizen picked. Unknown provider = HTTP 422.
+  Friendly aliases `google`/`claude` are accepted server-side.
 
 ## How the LLM was wired before (analysis)
 
@@ -50,16 +65,20 @@ Deliberately **not** offered: user-chosen model or base URL.
 ## Flow now
 
 1. Settings UI (`frontend-app/src/App.tsx` + `src/byok.ts`, and the
-   same section in static `frontend/index.html`): masked password
-   input (`autocomplete=off`), save/clear, saved state as `••••1234`.
+   same section in static `frontend/index.html`): provider selector
+   (OpenAI / Google Gemini / Anthropic Claude / OpenRouter), masked
+   password input (`autocomplete=off`), save/clear, saved state as
+   provider name + `••••1234`.
    The full key is never rendered back into the page or React state;
    `api.ts` reads localStorage at request time.
-2. `streamChat` / static `send()` add `X-User-Api-Key` when a valid
-   key is saved. CORS `allow_headers` includes it for a separately
+2. `streamChat` / static `send()` add `X-User-Api-Key` +
+   `X-User-Api-Provider` when a valid key is saved. CORS `allow_headers` includes it for a separately
    hosted frontend.
-3. Endpoint validates via `validate_user_api_key`
-   (`agent/nodes/utils.py`): absent/blank = server key; otherwise
-   10–300 chars, no whitespace/quotes/semicolons, else HTTP 422 with
+3. Endpoint validates via `validate_user_api_key` +
+   `validate_user_api_provider` (`agent/nodes/utils.py`):
+   absent/blank key = server key (provider ignored); otherwise
+   10–300 chars, no whitespace/quotes/semicolons, provider must be
+   on the allowlist (absent provider = OpenAI), else HTTP 422 with
    a Hindi/English message that never echoes the value. The frontend
    maps that 422 to its own localised "check your key" message.
 4. The validated key is bound with a **contextvar**
@@ -70,21 +89,25 @@ Deliberately **not** offered: user-chosen model or base URL.
    checkpointed/logged. Contextvars were verified to propagate
    through LangGraph's sync-node executor and to stay isolated
    between concurrent requests (`tests/test_byok.py`).
-5. `get_llm(temperature, api_key=None)` precedence: explicit
+5. `get_llm(temperature, api_key=None)` routes by the bound
+   provider's allowlisted model/base_url. Precedence: explicit
    argument > BYOK contextvar > server env. A user key builds a
    **fresh client per call and is never put in `_llm_cache`** — the
    cache would retain one citizen's secret in process memory and
    could serve it to another citizen. Server-key clients keep the
-   existing cache. The Level 1 fallback likewise uses
-   `AsyncOpenAI(api_key=user_key)` for that request only.
-6. Logging: the request log records only `byok=yes|no`. When a user
+   existing cache. The Level 1 fallback likewise uses the same
+   provider config (`AsyncOpenAI(api_key, base_url)` + fallback
+   model) for that request only.
+6. Logging: the request log records only `byok=<provider|no>`
+   (provider id is not a secret). When a user
    key is present, provider/graph errors are logged by exception
    type only, never the provider message (which can echo key
    fragments). Defence in depth: `agent/tools/pii.py` redaction now
-   also masks `sk-...` keys and `X-User-Api-Key:` / `api_key=` /
+   also masks `sk-...` / `AIza...` keys and `X-User-Api-Key:` / `api_key=` /
    `Authorization: Bearer ...` forms in full (not even last 4), so
    the existing `PIIRedactionFilter` covers accidental logging.
-7. If the provider rejects the citizen's key (401), the citizen gets
+7. If the provider rejects the citizen's key (401/403, or Gemini's
+   400 "API key not valid"), the citizen gets
    a plain Hindi/English "your API key was not accepted…" message,
    and the failure is **not** counted against the shared circuit
    breaker — one bad personal key must not degrade everyone else.
@@ -95,8 +118,9 @@ Scope limits, honestly:
 - Browser chat only. The ElevenLabs voice path does not send this
   header, so voice calls keep using the server key.
 - RAG/embeddings (Pinecone) and ElevenLabs are untouched; BYOK
-  covers the OpenAI chat calls only.
-- A key with no `gpt-4o` access or no balance will fail at the
+  covers the chat LLM calls only, whichever provider was picked.
+- A key with no access to the provider's default model, or no
+  balance, will fail at the
   provider; the citizen sees the rejected/failed message above.
 - The key transits our server (it must, to call the provider from
   the graph). BYOK here means "your billing, your key, not stored",
@@ -120,7 +144,7 @@ Scope limits, honestly:
   fallback, bills the citizen's account. Spending cap advice is in
   the UI. Rate limits still apply, which bounds runaway cost from
   this page, but a stolen key can be spent elsewhere — cap matters.
-- **Key scope**: an OpenAI key is usually account-wide, not
+- **Key scope**: a provider key is usually account-wide, not
   per-app. Advise a project/restricted key where the provider
   offers one.
 - **Server trust**: the key passes through server memory for one
