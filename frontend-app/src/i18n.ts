@@ -40,6 +40,7 @@ export interface UiStrings {
   languageChanged: string;
   byokTitle: string;
   byokWarning: string;
+  byokProviderLabel: string;
   byokLabel: string;
   byokPlaceholder: string;
   byokSave: string;
@@ -95,7 +96,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     byokTitle: 'Use your own API key (optional)',
     byokWarning:
       'Your key stays in this browser and is sent only with your chat request, so the server can call the AI provider for you. It is not saved on the server. Usage is billed to your provider account — use a limited key with a spending cap, never share it, and clear it on a shared device.',
-    byokLabel: 'Your OpenAI API key',
+    byokProviderLabel: 'AI provider',
+    byokLabel: 'Your API key',
     byokPlaceholder: 'Paste your key…',
     byokSave: 'Save key',
     byokClear: 'Clear key',
@@ -154,7 +156,8 @@ export const STRINGS: Record<Lang, UiStrings> = {
     byokTitle: 'अपनी API key इस्तेमाल करें (वैकल्पिक)',
     byokWarning:
       'आपकी key इसी ब्राउज़र में रहती है और केवल आपके चैट अनुरोध के साथ भेजी जाती है, ताकि सर्वर आपकी ओर से AI provider को कॉल कर सके। यह सर्वर पर सेव नहीं होती। खर्च आपके provider खाते से कटेगा — सीमित key रखें, खर्च की सीमा लगाएँ, key किसी को न दें, और साझा डिवाइस पर इसे हटा दें।',
-    byokLabel: 'आपकी OpenAI API key',
+    byokProviderLabel: 'AI provider चुनिए',
+    byokLabel: 'आपकी API key',
     byokPlaceholder: 'अपनी key यहाँ डालिए…',
     byokSave: 'key सेव करें',
     byokClear: 'key हटाएँ',

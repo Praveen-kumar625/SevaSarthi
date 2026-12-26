@@ -1,5 +1,5 @@
 import type { Lang } from './i18n';
-import { byokHeaders, loadByokKey } from './byok';
+import { byokHeaders, loadByok } from './byok';
 import { parseSseLine, splitSseBuffer } from './sse';
 
 export interface ChatMessage {
@@ -71,9 +71,9 @@ export async function streamChat(
   try {
     res = await fetch(`${API_BASE}/v1/chat/completions`, {
       method: 'POST',
-      // BYOK: the citizen's own key rides only on this request's
-      // header — never in the body or chat history.
-      headers: { 'Content-Type': 'application/json', ...byokHeaders(loadByokKey()) },
+      // BYOK: the citizen's own key + provider ride only on this
+      // request's headers — never in the body or chat history.
+      headers: { 'Content-Type': 'application/json', ...byokHeaders(loadByok()) },
       body: JSON.stringify({
         messages: history.slice(-20),
         stream: true,

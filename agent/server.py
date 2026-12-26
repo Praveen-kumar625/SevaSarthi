@@ -142,7 +142,7 @@ app.add_middleware(
         *_citizen_origins,
     ],
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization", "X-SevaSarthi-Trusted", "X-User-Api-Key"],
+    allow_headers=["Content-Type", "Authorization", "X-SevaSarthi-Trusted", "X-User-Api-Key", "X-User-Api-Provider"],
     allow_credentials=False,
 )
 
@@ -263,30 +263,47 @@ def _extract_language(request: ChatCompletionRequest) -> str:
 # --- BYOK helpers (citizen's own API key; see docs/BYOK.md) ---
 
 def _is_provider_auth_error(exc: Exception) -> bool:
-    """True when the provider rejected the API key itself (401)."""
-    if getattr(exc, "status_code", None) == 401:
+    """True when the provider rejected the API key itself.
+
+    OpenAI/Anthropic/OpenRouter answer 401 (OpenRouter sometimes
+    403); Google Gemini answers 400 with an API-key message. Only
+    the key-rejection shapes count, so a provider outage still
+    trips the shared circuit breaker as before.
+    """
+    if getattr(exc, "status_code", None) in (401, 403):
         return True
     if type(exc).__name__ == "AuthenticationError":
         return True
-    return "incorrect api key" in str(exc).lower()
+    message = str(exc).lower()
+    return any(
+        phrase in message
+        for phrase in (
+            "incorrect api key",
+            "invalid api key",
+            "api key not valid",
+            "api_key_invalid",
+            "invalid x-api-key",
+            "authentication_error",
+        )
+    )
 
 
 def _byok_rejected_text(language: str) -> str:
     if language == "hi":
         return (
-            "आपकी API key स्वीकार नहीं हुई। कृपया key जाँचकर फिर कोशिश "
+            "आपकी API key स्वीकार नहीं हुई। कृपया सही provider चुनकर key जाँचिए और फिर कोशिश "
             "कीजिए, या सेटिंग से key हटाकर सर्वर की key से बात कीजिए।"
         )
     return (
-        "Your API key was not accepted. Please check the key and try "
+        "Your API key was not accepted. Please check that the right provider is selected, check the key, and try "
         "again, or remove it in settings to use the server key."
     )
 
 
-# --- Level 1 fallback (direct OpenAI call, bypass LangGraph) ---
+# --- Level 1 fallback (direct provider call, bypass LangGraph) ---
 
 async def _level1_fallback(messages: list, language: str):
-    """Level 1 degradation: direct OpenAI call with system prompt.
+    """Level 1 degradation: direct provider call with system prompt.
 
     Bypasses LangGraph graph — no intent routing, no tool chaining,
     no deterministic flows. Just a simple LLM conversation with the
@@ -303,14 +320,28 @@ async def _level1_fallback(messages: list, language: str):
         elif isinstance(m, AIMessage):
             openai_messages.append({"role": "assistant", "content": m.content or ""})
 
-    from agent.nodes.utils import get_user_api_key
+    from agent.nodes.utils import (
+        byok_provider_config,
+        get_user_api_key,
+        get_user_api_provider,
+    )
 
     user_key = get_user_api_key()
+    config = byok_provider_config(get_user_api_provider())
     try:
-        # BYOK: this request's own key when supplied, else server env.
-        client = AsyncOpenAI(api_key=user_key) if user_key else AsyncOpenAI()
+        # BYOK: this request's own key + allowlisted provider endpoint
+        # when supplied, else server env. Key is never logged/stored.
+        if user_key:
+            client_kwargs = {"api_key": user_key}
+            if config["base_url"]:
+                client_kwargs["base_url"] = config["base_url"]
+            client = AsyncOpenAI(**client_kwargs)
+            model = config["fallback_model"]
+        else:
+            client = AsyncOpenAI()
+            model = "gpt-4o-mini"
         response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=model,
             messages=openai_messages,
             stream=True,
             temperature=0.7,
@@ -430,19 +461,27 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # BYOK: optional citizen-supplied key for this request only. It is
     # validated here, bound to the stream's context below, and never
     # stored, logged, or returned. Absent header = server key.
-    from agent.nodes.utils import validate_user_api_key
+    from agent.nodes.utils import (
+        validate_user_api_key,
+        validate_user_api_provider,
+    )
 
     try:
         user_api_key = validate_user_api_key(
             http_request.headers.get("x-user-api-key")
         )
+        user_api_provider = validate_user_api_provider(
+            http_request.headers.get("x-user-api-provider"),
+            has_key=bool(user_api_key),
+        )
     except ValueError:
         return JSONResponse(
             {
                 "detail": (
-                    "Invalid API key format. Please check your key in "
-                    "settings. / API key का प्रारूप सही नहीं है। कृपया "
-                    "सेटिंग में अपनी key जाँचिए।"
+                    "Invalid API key or provider. Please check your "
+                    "provider choice and key in settings. / API key "
+                    "या provider सही नहीं है। कृपया सेटिंग में सही "
+                    "provider चुनकर अपनी key जाँचिए।"
                 )
             },
             status_code=422,
@@ -460,7 +499,8 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # system tool — we don't detect or trigger switches ourselves.
 
     # Log only that BYOK was used — never the key or any part of it.
-    logger.info(f"Custom LLM request | conv={conversation_id} | messages={len(request.messages)} | lang={language} | byok={'yes' if user_api_key else 'no'}")
+    # Provider id is not a secret; the key itself is never logged.
+    logger.info(f"Custom LLM request | conv={conversation_id} | messages={len(request.messages)} | lang={language} | byok={user_api_provider or 'no'}")
     # Log system prompt and extract dynamic variables
     system_prompt_content = ""
     for msg in (request.messages[:2] if trusted_client else []):
@@ -578,7 +618,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
             await asyncio.sleep(0.05)
 
         if _cb_is_open():
-            # Level 1 degradation: bypass LangGraph, direct OpenAI call
+            # Level 1 degradation: bypass LangGraph, direct provider call
             logger.warning(f"Circuit breaker open — using Level 1 fallback | conv={conversation_id}")
             async for chunk in _level1_fallback(lc_messages, language):
                 yield sse_chunk(response_id, {"content": chunk})
@@ -700,7 +740,7 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         # life of the stream, then reset it — even on disconnect.
         from agent.nodes.utils import reset_user_api_key, set_user_api_key
 
-        token = set_user_api_key(user_api_key)
+        token = set_user_api_key(user_api_key, user_api_provider)
         try:
             async for chunk in _stream_body():
                 yield chunk

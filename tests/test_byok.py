@@ -18,16 +18,22 @@ from langchain_core.messages import AIMessage
 from agent.logging_config import PIIRedactionFilter
 from agent.nodes import utils
 from agent.nodes.utils import (
+    BYOK_PROVIDERS,
     get_llm,
     get_user_api_key,
+    get_user_api_provider,
     reset_user_api_key,
     set_user_api_key,
     validate_user_api_key,
+    validate_user_api_provider,
 )
 from agent.tools.pii import redact_pii
 
 FAKE_KEY = "sk-proj-fictionalBYOKkey1234567890abcd"
 FAKE_KEY_2 = "sk-fictionalSecondKey0987654321wxyz"
+FAKE_GEMINI_KEY = "AIzaFictionalGeminiKey1234567890abcd"
+FAKE_CLAUDE_KEY = "sk-ant-fictionalClaudeKey1234567890"
+FAKE_OPENROUTER_KEY = "sk-or-fictionalOpenRouterKey123456"
 
 
 @pytest.fixture
@@ -222,10 +228,12 @@ def test_logging_filter_redacts_key_in_message_and_args():
 class _FakeGraph:
     def __init__(self, error=None):
         self.seen_key = "not-called"
+        self.seen_provider = "not-called"
         self.error = error
 
     async def ainvoke(self, graph_input):
         self.seen_key = get_user_api_key()
+        self.seen_provider = get_user_api_provider()
         if self.error is not None:
             raise self.error
         return {"messages": [AIMessage(content="Namaste, jawab taiyaar hai.")]}
@@ -313,3 +321,131 @@ def test_server_key_failure_still_counts_toward_circuit_breaker(
     assert "Something went wrong" in response.text
     assert srv._cb_failures == 1
     srv._cb_failures = 0
+
+
+# --- Multi-provider BYOK (OpenAI / Gemini / Claude / OpenRouter) ---
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (None, "openai"),  # key saved by the old OpenAI-only UI
+        ("", "openai"),
+        ("openai", "openai"),
+        ("gemini", "gemini"),
+        ("google", "gemini"),
+        ("anthropic", "anthropic"),
+        ("Claude", "anthropic"),
+        ("openrouter", "openrouter"),
+    ],
+)
+def test_provider_validation(raw, expected):
+    assert validate_user_api_provider(raw, has_key=True) == expected
+
+
+def test_provider_without_key_is_ignored():
+    assert validate_user_api_provider("gemini", has_key=False) is None
+    assert validate_user_api_provider("nonsense", has_key=False) is None
+
+
+def test_unknown_provider_rejected_without_echo():
+    with pytest.raises(ValueError) as excinfo:
+        validate_user_api_provider("evil-provider", has_key=True)
+    assert "evil-provider" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "provider,key",
+    [
+        ("openai", FAKE_KEY),
+        ("gemini", FAKE_GEMINI_KEY),
+        ("anthropic", FAKE_CLAUDE_KEY),
+        ("openrouter", FAKE_OPENROUTER_KEY),
+    ],
+)
+def test_each_provider_routes_to_its_allowlisted_endpoint(
+    fake_chat_openai, provider, key
+):
+    token = set_user_api_key(key, provider)
+    try:
+        client = get_llm(temperature=0)
+        assert get_user_api_provider() == provider
+    finally:
+        reset_user_api_key(token)
+    config = BYOK_PROVIDERS[provider]
+    assert client.kwargs["api_key"] == key
+    assert client.kwargs["model"] == config["model"]
+    if config["base_url"]:
+        assert client.kwargs["base_url"] == config["base_url"]
+    else:
+        assert "base_url" not in client.kwargs
+    assert utils._llm_cache == {}
+    assert get_user_api_provider() is None
+
+
+def test_key_without_provider_still_means_openai(fake_chat_openai):
+    token = set_user_api_key(FAKE_KEY)
+    try:
+        assert get_user_api_provider() == "openai"
+        assert get_llm().kwargs["model"] == "gpt-4o"
+    finally:
+        reset_user_api_key(token)
+
+
+def test_gemini_key_redacted_from_text():
+    redacted = redact_pii(f"provider error for {FAKE_GEMINI_KEY} retry")
+    assert FAKE_GEMINI_KEY not in redacted
+    assert "Fictional" not in redacted
+
+
+def test_endpoint_passes_provider_for_this_request_only(chat_client):
+    client, _srv, graph = chat_client
+    response = _post(
+        client,
+        {"X-User-Api-Key": FAKE_GEMINI_KEY, "X-User-Api-Provider": "gemini"},
+    )
+    assert response.status_code == 200
+    assert graph.seen_key == FAKE_GEMINI_KEY
+    assert graph.seen_provider == "gemini"
+    assert FAKE_GEMINI_KEY not in response.text
+    assert get_user_api_key() is None
+    assert get_user_api_provider() is None
+
+
+def test_endpoint_key_without_provider_defaults_openai(chat_client):
+    client, _srv, graph = chat_client
+    response = _post(client, {"X-User-Api-Key": FAKE_KEY})
+    assert response.status_code == 200
+    assert graph.seen_provider == "openai"
+
+
+def test_endpoint_rejects_unknown_provider_without_echo(chat_client):
+    client, _srv, graph = chat_client
+    response = _post(
+        client,
+        {"X-User-Api-Key": FAKE_KEY, "X-User-Api-Provider": "evil-provider"},
+    )
+    assert response.status_code == 422
+    assert "API key" in response.json()["detail"]
+    assert "evil-provider" not in response.text
+    assert FAKE_KEY not in response.text
+    assert graph.seen_key == "not-called"
+
+
+def test_gemini_style_rejected_key_spares_circuit_breaker(
+    chat_client, monkeypatch
+):
+    client, srv, _graph = chat_client
+    monkeypatch.setattr(
+        srv,
+        "_compiled_graph",
+        _FakeGraph(error=RuntimeError("API key not valid. Please pass a valid API key.")),
+    )
+    response = _post(
+        client,
+        {"X-User-Api-Key": FAKE_GEMINI_KEY, "X-User-Api-Provider": "gemini"},
+    )
+    assert response.status_code == 200
+    assert "Your API key was not accepted" in response.text
+    assert FAKE_GEMINI_KEY not in response.text
+    assert srv._cb_failures == 0
