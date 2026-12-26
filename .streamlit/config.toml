@@ -1,0 +1,8 @@
+# SevaSarthi dashboard theme: ivory, navy and gold
+[theme]
+base = "light"
+primaryColor = "#C9A227"
+backgroundColor = "#FFFCF4"
+secondaryBackgroundColor = "#F5EEDD"
+textColor = "#16283F"
+font = "sans serif"
