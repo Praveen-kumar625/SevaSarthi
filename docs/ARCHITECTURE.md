@@ -230,12 +230,15 @@ graph TD
   conversational state. Design and limits: `docs/AUTH_DESIGN.md`.
 - **BYOK.** Browser chat may send the citizen's own key as
   `X-User-Api-Key` with `X-User-Api-Provider` (OpenAI, Google
-  Gemini, Anthropic Claude or OpenRouter — server allowlist of
-  provider endpoints/models, like AURORA's picker); it is
-  format-validated, bound to that one request, never
-  stored/logged/cached/returned, and does not raise rate limits.
-  No user-chosen model or base URL; voice path and
-  RAG/embeddings are not covered. Detail: `docs/BYOK.md`.
+  Gemini, Anthropic Claude, OpenRouter, DeepSeek or Groq — server
+  allowlist of provider endpoints/models, like AURORA's picker;
+  Azure AI Foundry, OpenAI-compatible and Ollama additionally take
+  a citizen endpoint/model via `X-User-Api-Base-Url` /
+  `X-User-Api-Model` under strict public-https SSRF validation,
+  key optional for the last two); it is validated, bound to that
+  one request, never stored/logged/cached/returned, and does not
+  raise rate limits. Voice path and RAG/embeddings are not
+  covered. Detail: `docs/BYOK.md`.
 - **Citation gate.** In `faq_answer`, digit claims (fees, dates,
   numbers) in the LLM answer must appear in the retrieved sources
   or the answer is replaced by an unverified-figure reply

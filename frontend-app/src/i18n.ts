@@ -49,6 +49,10 @@ export interface UiStrings {
   byokNone: string;
   byokInvalid: string;
   byokRemoved: string;
+  byokBaseUrlLabel: string;
+  byokModelLabel: string;
+  byokKeyOptional: string;
+  byokEndpointNote: string;
   shortcuts: { label: string; prompt: string }[];
 }
 
@@ -95,7 +99,7 @@ export const STRINGS: Record<Lang, UiStrings> = {
     languageChanged: 'Language changed. Your conversation is kept.',
     byokTitle: 'Use your own API key (optional)',
     byokWarning:
-      'Your key stays in this browser and is sent only with your chat request, so the server can call the AI provider for you. It is not saved on the server. Usage is billed to your provider account — use a limited key with a spending cap, never share it, and clear it on a shared device.',
+      'Your key stays in this browser and is sent only with your chat request, so the server can call the AI provider for you. The same applies to a custom endpoint and model. It is not saved on the server. Usage is billed to your provider account — use a limited key with a spending cap, never share it, and clear it on a shared device.',
     byokProviderLabel: 'AI provider',
     byokLabel: 'Your API key',
     byokPlaceholder: 'Paste your key…',
@@ -103,8 +107,14 @@ export const STRINGS: Record<Lang, UiStrings> = {
     byokClear: 'Clear key',
     byokSaved: 'Saved in this browser:',
     byokNone: 'No key saved — the server key is used.',
-    byokInvalid: 'That key format does not look right. Please check the key and try again.',
+    byokInvalid:
+      'That does not look right. Please check the provider, key, endpoint and model and try again. A custom endpoint must be a public https address.',
     byokRemoved: 'Your key was removed from this browser.',
+    byokBaseUrlLabel: 'Endpoint base URL',
+    byokModelLabel: 'Model (optional)',
+    byokKeyOptional: 'API key (optional for this provider)',
+    byokEndpointNote:
+      'The endpoint must be a public https address that our server can reach. An address on your own computer (localhost) will not work from here — expose it through a public https tunnel or gateway first. Endpoint and model also stay in this browser.',
     shortcuts: [
       { label: 'Application status', prompt: 'I want to check my application status.' },
       { label: 'Appointment', prompt: 'I want to book an appointment.' },
@@ -163,8 +173,14 @@ export const STRINGS: Record<Lang, UiStrings> = {
     byokClear: 'key हटाएँ',
     byokSaved: 'इस ब्राउज़र में सेव है:',
     byokNone: 'कोई key सेव नहीं है — सर्वर की key इस्तेमाल होगी।',
-    byokInvalid: 'key का प्रारूप सही नहीं लग रहा। कृपया key जाँचकर फिर कोशिश कीजिए।',
+    byokInvalid:
+      'यह सही नहीं लग रहा। कृपया provider, key, endpoint और model जाँचकर फिर कोशिश कीजिए। Custom endpoint सार्वजनिक https पता होना चाहिए।',
     byokRemoved: 'आपकी key इस ब्राउज़र से हटा दी गई।',
+    byokBaseUrlLabel: 'Endpoint base URL',
+    byokModelLabel: 'Model (वैकल्पिक)',
+    byokKeyOptional: 'API key (इस provider के लिए वैकल्पिक)',
+    byokEndpointNote:
+      'Endpoint ऐसा सार्वजनिक https पता होना चाहिए जहाँ हमारा सर्वर पहुँच सके। आपके अपने computer का पता (localhost) यहाँ से काम नहीं करेगा — पहले उसे किसी सार्वजनिक https tunnel या gateway से उपलब्ध कराइए। Endpoint और model भी इसी ब्राउज़र में रहते हैं।',
     shortcuts: [
       { label: 'अर्जी की स्थिति', prompt: 'मुझे अपनी अर्जी की स्थिति जाननी है।' },
       { label: 'अपॉइंटमेंट', prompt: 'मुझे अपॉइंटमेंट बुक करना है।' },

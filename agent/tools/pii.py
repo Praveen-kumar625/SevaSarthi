@@ -143,9 +143,10 @@ _PATTERNS = (
     ),
     (
         "api_key",
-        # sk-... covers OpenAI, Anthropic (sk-ant-) and OpenRouter
-        # (sk-or-); AIza... is the Google Gemini key shape.
-        re.compile(r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{20,})"),
+        # sk-... covers OpenAI, Anthropic (sk-ant-), OpenRouter
+        # (sk-or-) and DeepSeek; AIza... is the Google Gemini key
+        # shape; gsk_... is Groq's.
+        re.compile(r"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_\-]{8,}|AIza[0-9A-Za-z_\-]{20,}|gsk_[A-Za-z0-9_\-]{20,})"),
         _mask_api_key,
     ),
     (

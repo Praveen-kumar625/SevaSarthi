@@ -15,12 +15,12 @@ import {
 import { ByokKeyError, RateLimitError, TimeoutError, streamChat, type ChatMessage } from './api';
 import {
   BYOK_PROVIDERS,
+  byokProviderInfo,
   byokProviderLabel,
   clearByokKey,
-  isValidByokKey,
   loadByok,
   maskByokKey,
-  saveByokKey,
+  saveByok,
   type ByokProvider,
 } from './byok';
 import { SPEECH_LANG, STRINGS, type Lang } from './i18n';
@@ -62,15 +62,34 @@ export default function App() {
   // bubbles stay aria-live="off" so every token is not read aloud.
   const [announcement, setAnnouncement] = useState('');
   // BYOK: only the masked form is kept in UI state; the full key
-  // stays in localStorage and is read by api.ts per request.
+  // stays in localStorage and is read by api.ts per request. The
+  // endpoint/model are not secrets and may be shown back.
   const [byokInput, setByokInput] = useState('');
   const [byokProvider, setByokProvider] = useState<ByokProvider>(
     () => loadByok()?.provider ?? 'openai',
   );
-  const [byokMask, setByokMask] = useState<string | null>(() => {
+  const [byokBaseUrl, setByokBaseUrl] = useState(
+    () => loadByok()?.baseUrl ?? '',
+  );
+  const [byokModel, setByokModel] = useState(() => loadByok()?.model ?? '');
+  const [byokSaved, setByokSaved] = useState<{
+    provider: ByokProvider;
+    mask: string | null;
+    baseUrl: string | null;
+    model: string | null;
+  } | null>(() => {
     const saved = loadByok();
-    return saved ? maskByokKey(saved.key) : null;
+    return saved
+      ? {
+          provider: saved.provider,
+          mask: saved.key ? maskByokKey(saved.key) : null,
+          baseUrl: saved.baseUrl,
+          model: saved.model,
+        }
+      : null;
   });
+  const byokMask = byokSaved?.mask ?? null;
+  const byokInfo = byokProviderInfo(byokProvider);
 
   const historyRef = useRef<ChatMessage[]>([]);
   const conversationIdRef = useRef(newConversationId());
@@ -300,21 +319,36 @@ export default function App() {
     }
   };
 
-  const saveByok = () => {
-    const value = byokInput.trim();
-    if (!isValidByokKey(value) || !saveByokKey(value, undefined, byokProvider)) {
+  const saveByokSettings = () => {
+    const config = {
+      key: byokInput.trim() || null,
+      provider: byokProvider,
+      baseUrl: byokInfo.custom ? byokBaseUrl.trim() || null : null,
+      model: byokInfo.custom ? byokModel.trim() || null : null,
+    };
+    if (!saveByok(config)) {
       setStatus(t.byokInvalid);
       return;
     }
-    setByokMask(maskByokKey(value));
+    const summary = {
+      provider: byokProvider,
+      mask: config.key ? maskByokKey(config.key) : null,
+      baseUrl: config.baseUrl,
+      model: config.model,
+    };
+    setByokSaved(summary);
     setByokInput('');
-    setStatus(`${t.byokSaved} ${byokProviderLabel(byokProvider)} ${maskByokKey(value)}`);
+    setStatus(
+      `${t.byokSaved} ${byokProviderLabel(byokProvider)}${summary.mask ? ` ${summary.mask}` : ''}`,
+    );
   };
 
   const clearByok = () => {
     clearByokKey();
-    setByokMask(null);
+    setByokSaved(null);
     setByokInput('');
+    setByokBaseUrl('');
+    setByokModel('');
     setStatus(t.byokRemoved);
   };
 
@@ -409,12 +443,22 @@ export default function App() {
         <details className="mt-4 rounded-xl border border-line bg-paper px-4 py-2">
           <summary className="flex min-h-touch cursor-pointer items-center font-semibold">
             {t.byokTitle}
-            {byokMask ? <span className="ml-2 font-normal text-muted">{byokMask}</span> : null}
+            {byokSaved ? (
+              <span className="ml-2 font-normal text-muted">
+                {byokProviderLabel(byokSaved.provider)}
+                {byokMask ? ` ${byokMask}` : ''}
+              </span>
+            ) : null}
           </summary>
           <p id="byok-warning" className="mt-1 text-[15px] leading-relaxed">{t.byokWarning}</p>
           <p id="byok-state" className="mt-2 text-[15px]">
-            {byokMask ? `${t.byokSaved} ${byokProviderLabel(byokProvider)} ${byokMask}` : t.byokNone}
+            {byokSaved
+              ? `${t.byokSaved} ${byokProviderLabel(byokSaved.provider)}${byokSaved.mask ? ` ${byokSaved.mask}` : ''}${byokSaved.baseUrl ? ` — ${byokSaved.baseUrl}` : ''}${byokSaved.model ? ` (${byokSaved.model})` : ''}`
+              : t.byokNone}
           </p>
+          {byokInfo.custom ? (
+            <p className="mt-1 text-[15px] leading-relaxed">{t.byokEndpointNote}</p>
+          ) : null}
           <div className="mt-2 flex flex-wrap items-end gap-2 pb-2">
             <div>
               <label htmlFor="byok-provider" className="font-semibold">
@@ -435,7 +479,7 @@ export default function App() {
             </div>
             <div className="min-w-[220px] flex-1">
               <label htmlFor="byok-key" className="font-semibold">
-                {`${t.byokLabel} (${byokProviderLabel(byokProvider)})`}
+                {`${byokInfo.keyOptional ? t.byokKeyOptional : t.byokLabel} (${byokProviderLabel(byokProvider)})`}
               </label>
               <input
                 id="byok-key"
@@ -451,14 +495,54 @@ export default function App() {
                 className="mt-1 min-h-touch w-full rounded-xl border border-[#b9ad8d] bg-white px-4 py-2 text-base text-navy"
               />
             </div>
+            {byokInfo.custom ? (
+              <>
+                <div className="min-w-[260px] flex-1">
+                  <label htmlFor="byok-base-url" className="font-semibold">
+                    {t.byokBaseUrlLabel}
+                  </label>
+                  <input
+                    id="byok-base-url"
+                    type="url"
+                    value={byokBaseUrl}
+                    onChange={(e) => setByokBaseUrl(e.target.value)}
+                    placeholder={byokInfo.baseUrlPlaceholder}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="byok-warning byok-state"
+                    className="mt-1 min-h-touch w-full rounded-xl border border-[#b9ad8d] bg-white px-4 py-2 text-base text-navy"
+                  />
+                </div>
+                <div className="min-w-[180px]">
+                  <label htmlFor="byok-model" className="font-semibold">
+                    {t.byokModelLabel}
+                  </label>
+                  <input
+                    id="byok-model"
+                    type="text"
+                    value={byokModel}
+                    onChange={(e) => setByokModel(e.target.value)}
+                    placeholder={byokInfo.defaultModel}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-describedby="byok-warning byok-state"
+                    className="mt-1 min-h-touch w-full rounded-xl border border-[#b9ad8d] bg-white px-4 py-2 text-base text-navy"
+                  />
+                </div>
+              </>
+            ) : null}
             <button
               type="button"
-              onClick={saveByok}
+              onClick={saveByokSettings}
               className="min-h-touch rounded-full bg-navy px-5 font-semibold text-white"
             >
               {t.byokSave}
             </button>
-            {byokMask ? (
+            {byokSaved ? (
               <button
                 type="button"
                 onClick={clearByok}

@@ -142,7 +142,7 @@ app.add_middleware(
         *_citizen_origins,
     ],
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type", "Authorization", "X-SevaSarthi-Trusted", "X-User-Api-Key", "X-User-Api-Provider"],
+    allow_headers=["Content-Type", "Authorization", "X-SevaSarthi-Trusted", "X-User-Api-Key", "X-User-Api-Provider", "X-User-Api-Base-Url", "X-User-Api-Model"],
     allow_credentials=False,
 )
 
@@ -265,10 +265,11 @@ def _extract_language(request: ChatCompletionRequest) -> str:
 def _is_provider_auth_error(exc: Exception) -> bool:
     """True when the provider rejected the API key itself.
 
-    OpenAI/Anthropic/OpenRouter answer 401 (OpenRouter sometimes
-    403); Google Gemini answers 400 with an API-key message. Only
-    the key-rejection shapes count, so a provider outage still
-    trips the shared circuit breaker as before.
+    OpenAI/Anthropic/OpenRouter/DeepSeek/Groq answer 401
+    (OpenRouter sometimes 403); Google Gemini answers 400 with an
+    API-key message; Azure answers 401 with a subscription-key
+    message. Only the key-rejection shapes count, so a provider
+    outage still trips the shared circuit breaker as before.
     """
     if getattr(exc, "status_code", None) in (401, 403):
         return True
@@ -284,6 +285,8 @@ def _is_provider_auth_error(exc: Exception) -> bool:
             "api_key_invalid",
             "invalid x-api-key",
             "authentication_error",
+            "invalid subscription key",
+            "access denied due to invalid",
         )
     )
 
@@ -291,12 +294,12 @@ def _is_provider_auth_error(exc: Exception) -> bool:
 def _byok_rejected_text(language: str) -> str:
     if language == "hi":
         return (
-            "आपकी API key स्वीकार नहीं हुई। कृपया सही provider चुनकर key जाँचिए और फिर कोशिश "
-            "कीजिए, या सेटिंग से key हटाकर सर्वर की key से बात कीजिए।"
+            "आपकी API key स्वीकार नहीं हुई। कृपया सही provider चुनकर key, endpoint और model "
+            "जाँचिए और फिर कोशिश कीजिए, या सेटिंग से key हटाकर सर्वर की key से बात कीजिए।"
         )
     return (
-        "Your API key was not accepted. Please check that the right provider is selected, check the key, and try "
-        "again, or remove it in settings to use the server key."
+        "Your API key was not accepted. Please check that the right provider is selected and check the key, "
+        "endpoint and model, then try again — or remove it in settings to use the server key."
     )
 
 
@@ -329,12 +332,21 @@ async def _level1_fallback(messages: list, language: str):
     user_key = get_user_api_key()
     config = byok_provider_config(get_user_api_provider())
     try:
-        # BYOK: this request's own key + allowlisted provider endpoint
-        # when supplied, else server env. Key is never logged/stored.
+        # BYOK: this request's own key + provider endpoint (allowlisted
+        # for fixed providers, validated citizen endpoint for custom
+        # ones) when supplied, else server env. Key never logged/stored.
         if user_key:
             client_kwargs = {"api_key": user_key}
             if config["base_url"]:
                 client_kwargs["base_url"] = config["base_url"]
+            if config.get("custom"):
+                # Citizen-supplied endpoint: never follow a redirect
+                # to another (possibly internal) address.
+                import httpx
+
+                client_kwargs["http_client"] = httpx.AsyncClient(
+                    follow_redirects=False, trust_env=False
+                )
             client = AsyncOpenAI(**client_kwargs)
             model = config["fallback_model"]
         else:
@@ -458,30 +470,41 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         return JSONResponse({"detail": "A user message is required."}, status_code=422)
     conversation_id = _extract_conversation_id(request)
     language = _extract_language(request)
-    # BYOK: optional citizen-supplied key for this request only. It is
-    # validated here, bound to the stream's context below, and never
-    # stored, logged, or returned. Absent header = server key.
-    from agent.nodes.utils import (
-        validate_user_api_key,
-        validate_user_api_provider,
-    )
+    # BYOK: optional citizen-supplied key/provider (plus endpoint
+    # and model for the custom providers) for this request only.
+    # Validated here, bound to the stream's context below, and
+    # never stored, logged, or returned. Absent headers = server
+    # key. Validation can resolve DNS for a custom endpoint, so it
+    # runs in a threadpool instead of blocking the event loop.
+    from starlette.concurrency import run_in_threadpool
+
+    from agent.nodes.utils import validate_byok_request
 
     try:
-        user_api_key = validate_user_api_key(
-            http_request.headers.get("x-user-api-key")
-        )
-        user_api_provider = validate_user_api_provider(
+        (
+            user_api_key,
+            user_api_provider,
+            user_api_base_url,
+            user_api_model,
+        ) = await run_in_threadpool(
+            validate_byok_request,
+            http_request.headers.get("x-user-api-key"),
             http_request.headers.get("x-user-api-provider"),
-            has_key=bool(user_api_key),
+            http_request.headers.get("x-user-api-base-url"),
+            http_request.headers.get("x-user-api-model"),
         )
     except ValueError:
         return JSONResponse(
             {
                 "detail": (
-                    "Invalid API key or provider. Please check your "
-                    "provider choice and key in settings. / API key "
-                    "या provider सही नहीं है। कृपया सेटिंग में सही "
-                    "provider चुनकर अपनी key जाँचिए।"
+                    "Invalid API key, provider, endpoint or model. "
+                    "Please check your provider choice, key, endpoint "
+                    "and model in settings. Custom endpoints must be "
+                    "a public https address. / API key, provider, "
+                    "endpoint या model सही नहीं है। कृपया सेटिंग में "
+                    "सही provider चुनकर अपनी key, endpoint और model "
+                    "जाँचिए। Custom endpoint सार्वजनिक https पता "
+                    "होना चाहिए।"
                 )
             },
             status_code=422,
@@ -498,8 +521,8 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
     # Language switching is handled by ElevenLabs' native language_detection
     # system tool — we don't detect or trigger switches ourselves.
 
-    # Log only that BYOK was used — never the key or any part of it.
-    # Provider id is not a secret; the key itself is never logged.
+    # Log only that BYOK was used — never the key, endpoint or model.
+    # Provider id is not a secret; the rest is never logged.
     logger.info(f"Custom LLM request | conv={conversation_id} | messages={len(request.messages)} | lang={language} | byok={user_api_provider or 'no'}")
     # Log system prompt and extract dynamic variables
     system_prompt_content = ""
@@ -740,7 +763,12 @@ async def chat_completions(request: ChatCompletionRequest, http_request: Request
         # life of the stream, then reset it — even on disconnect.
         from agent.nodes.utils import reset_user_api_key, set_user_api_key
 
-        token = set_user_api_key(user_api_key, user_api_provider)
+        token = set_user_api_key(
+            user_api_key,
+            user_api_provider,
+            user_api_base_url,
+            user_api_model,
+        )
         try:
             async for chunk in _stream_body():
                 yield chunk
