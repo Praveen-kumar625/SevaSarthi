@@ -14,7 +14,8 @@ from agent.logging_config import get_logger
 from agent.nodes.utils import get_llm, mark_completed
 from agent.tools.citation_gate import check_citations, extract_claims
 from agent.tools.grounded_pack import (
-    conflict_reply, is_fee_query, match_service, pack_context, pack_sources,
+    conflict_reply, document_reply, is_document_query, is_fee_query,
+    match_service, pack_context, pack_sources,
 )
 from agent.tools.pii import redact_pii
 from rag.retriever import search, format_context
@@ -98,6 +99,29 @@ def faq_answer(state: AgentState) -> dict:
 
     if not user_query:
         user_query = "general information"
+
+    # Documents questions for a pack service get the deterministic
+    # grounded reply (source + accessed date) instead of an LLM
+    # paraphrase: pack facts are fee/process oriented, so the LLM
+    # honestly fell back live instead of answering documents.
+    pack_service_early = match_service(user_query)
+    if pack_service_early and is_document_query(user_query) \
+            and not is_fee_query(user_query):
+        reply = document_reply(pack_service_early, language)
+        if reply:
+            logger.info(
+                f"FAQ (grounded documents) | language={language} "
+                f"| service={pack_service_early}")
+            return {
+                "messages": [AIMessage(content=reply)],
+                "rag_query": redact_pii(user_query),
+                "rag_score": 0.0,
+                "completed_intents": mark_completed(
+                    state, state.get("current_intent", "faq")),
+                "service_node_name": "faq_answer",
+                "tool_chain_triggered": "faq->grounded_pack_documents",
+                "api_calls_count": 0,
+            }
 
     # Step 1: Retrieve from Pinecone. Retrieval failure is not the
     # citizen's fault and must not end the turn: fall through with
