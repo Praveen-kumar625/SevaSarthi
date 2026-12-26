@@ -26,13 +26,48 @@ from sqlalchemy import create_engine
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 st.set_page_config(
-    page_title="Citizen Services Analytics",
+    page_title="SevaSarthi — Citizen Services Analytics",
     page_icon="🏛️",
     layout="wide",
 )
 
+# SevaSarthi branding: ivory, navy and gold
+st.markdown(
+    """
+    <style>
+    .stApp { background-color: #FFFCF4; }
+    h1, h2, h3 { color: #16283F; }
+    [data-testid="stSidebar"] { background-color: #F5EEDD; }
+    [data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E3D5B8;
+        border-top: 3px solid #C9A227;
+        border-radius: 10px;
+        padding: 12px 16px;
+    }
+    .seva-header {
+        background: linear-gradient(90deg, #16283F 0%, #1F3A5C 100%);
+        border-bottom: 3px solid #C9A227;
+        border-radius: 12px;
+        padding: 20px 26px;
+        margin-bottom: 18px;
+    }
+    .seva-header h1 { color: #FFFCF4; margin: 0; font-size: 2rem; }
+    .seva-header p { color: #E3D5B8; margin: 4px 0 0 0; font-size: 1rem; }
+    </style>
+    <div class="seva-header">
+      <h1>SevaSarthi</h1>
+      <p>Boliye, Seva Sunegi &middot; Citizen Services Analytics</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///data/citizens.db")
-engine = create_engine(DATABASE_URL)
+# Render gives postgres:// URLs; SQLAlchemy needs postgresql://
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql://" + DATABASE_URL[len("postgres://"):]
+engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 
 
 # --- Data loading (cached, shared across pages) ---
@@ -59,7 +94,7 @@ def get_filtered_data():
     auth_df = load_auth_audit_logs()
 
     if df.empty:
-        st.warning("No conversation data yet. Start a conversation to see analytics.")
+        st.info("No conversation data yet. When citizens start talking to SevaSarthi, analytics will appear here.")
         st.stop()
 
     df["timestamp"] = pd.to_datetime(df["timestamp"])
@@ -707,7 +742,8 @@ pages = {
     "Logs": page_logs,
 }
 
-st.sidebar.title("Navigation")
+st.sidebar.title("SevaSarthi")
+st.sidebar.caption("Boliye, Seva Sunegi")
 selection = st.sidebar.radio("Go to", list(pages.keys()))
 
 st.sidebar.divider()
