@@ -43,17 +43,17 @@ class TestValidateAadhaar:
     def test_rejects_all_same_digits(self):
         is_valid, error = validate_aadhaar("000000000000")
         assert not is_valid
-        assert ("same" in error.lower() or "placeholder" in error.lower()
-                or "समान" in error)
+        assert error == "Invalid Aadhaar (all digits same)"
 
     def test_rejects_placeholder_pattern(self):
         is_valid, error = validate_aadhaar("111111111111")
         assert not is_valid
+        assert error == "Invalid Aadhaar (all digits same)"
 
     def test_rejects_known_example_placeholder(self):
         is_valid, error = validate_aadhaar("123456789012")
         assert not is_valid
-        assert "placeholder" in error.lower()
+        assert error == "Invalid Aadhaar (placeholder value not allowed)"
 
     def test_strips_whitespace(self):
         is_valid, _ = validate_aadhaar("2345 6789 0123")

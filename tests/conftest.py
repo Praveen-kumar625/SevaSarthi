@@ -3,28 +3,30 @@ Shared test fixtures — single test DB for all API tests.
 
 # Author: Praveen Kumar Jayswal — Indian-first SevaSarthi fixtures
 
-Each test runs in its own transaction that gets rolled back after,
-so tests never see each other's writes. Seed data (Arun, Priya)
-is always available because it's committed before tests start.
+Seed data (Arun, Priya) is committed once per session. Each test then
+runs inside an outer transaction (sessions join via savepoints, so
+endpoint commits only release a savepoint) that is rolled back after
+the test, so tests never see each other's writes.
 """
 
 # Author: Praveen Kumar Jayswal — conftest rewrite for Indian citizens
 
-import hashlib
+import os
+
+# Tests run against fictional seed data with no trusted secret, so
+# citizen_id endpoints run in explicit demo mode (see
+# api.services.require_citizen_access). Authz tests override this
+# with monkeypatch. setdefault: a real secret in the environment
+# still wins and would make these tests fail loudly, not silently.
+os.environ.setdefault("SEVASARTHI_DEMO_MODE", "true")
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-# Author: Praveen Kumar Jayswal — aadhaar hashing alias (backend rename pending)
-
-try:
-    from api.seed_data import generate_valid_aadhaar, hash_aadhaar
-except ImportError:  # backend rename pending
-    from api.seed_data import generate_valid_tc as generate_valid_aadhaar, hash_tc as hash_aadhaar
-
-from api.models import Application, Base, Citizen, AuthAuditLog, Office, get_db
+from api.seed_data import generate_valid_aadhaar, hash_aadhaar
+from api.models import Application, Base, Citizen, Office, get_db
 from api.server import app
 
 
@@ -34,14 +36,35 @@ test_engine = create_engine(
     connect_args={"check_same_thread": False},
     poolclass=StaticPool,
 )
-TestSession = sessionmaker(bind=test_engine)
+
+
+# pysqlite otherwise issues its own BEGIN/COMMIT and silently defeats
+# savepoint rollback (SQLAlchemy SQLite recipe: driver isolation off,
+# explicit BEGIN from SQLAlchemy).
+@event.listens_for(test_engine, "connect")
+def _sqlite_connect(dbapi_connection, _connection_record):
+    dbapi_connection.isolation_level = None
+
+
+@event.listens_for(test_engine, "begin")
+def _sqlite_begin(connection):
+    connection.exec_driver_sql("BEGIN")
+
+
+_SessionFactory = sessionmaker(bind=test_engine)
+_active_factory = _SessionFactory
+
+
+def TestSession():
+    """Session bound to the current test's transaction (see isolate_test_db)."""
+    return _active_factory()
 
 
 # Author: Praveen Kumar Jayswal — 23 Indian seed citizens
 
 SEED_CITIZENS = [
-    ("123456789012", "Arun", "Sharma", "Ramesh", "15/03/1990", "hi", "+919876500001", "M", "New Delhi"),
-    ("987654321090", "Priya", "Patel", "Suresh", "22/07/1985", "en", "+919876500002", "F", "Mumbai"),
+    (generate_valid_aadhaar("3100000001"), "Arun", "Sharma", "Ramesh", "15/03/1990", "hi", "+919876500001", "M", "New Delhi"),
+    (generate_valid_aadhaar("3100000002"), "Priya", "Patel", "Suresh", "22/07/1985", "hi", "+919876500002", "F", "Mumbai"),
     ("456123789012", "Rohan", "Verma", "Amit", "01/01/1978", "hi", "+919876500003", "M", "Bengaluru"),
     ("321654987012", "Anita", "Singh", "Rajesh", "30/11/1995", "hi", None, "F", "Lucknow"),
     ("789456123012", "Vikram", "Mehta", "Mahesh", "14/06/1982", "hi", None, "M", "Ahmedabad"),
@@ -60,8 +83,8 @@ SEED_CITIZENS = [
     ("639284715012", "Ritu", "Agarwal", "Ashok", "23/11/1996", "hi", None, "F", "Indore"),
     ("174829365012", "Deepak", "Shukla", "Pramod", "04/07/1977", "hi", None, "M", "Bhopal"),
     ("582917364012", "Shweta", "Mishra", "Deepak", "18/04/1989", "hi", None, "F", "Nagpur"),
-    ("461839275012", "John", "Smith", "Robert", "10/02/1985", "en", "+15551000021", "M", "New Delhi"),
-    ("572941836012", "Sarah", "Johnson", "Michael", "28/08/1992", "en", None, "F", "Mumbai"),
+    ("461839275012", "John", "Fernandes", "Robert", "10/02/1985", "en", "+919876500021", "M", "New Delhi"),
+    ("572941836012", "Sarah", "David", "Michael", "28/08/1992", "en", None, "F", "Mumbai"),
     ("683052947012", "David", "Williams", "James", "15/05/1978", "en", None, "M", "Bengaluru"),
 ]
 
@@ -152,15 +175,21 @@ def setup_test_db():
 
 
 @pytest.fixture(autouse=True)
-def clean_audit_log():
-    """Wipe audit log before each test so tests never see each other's writes."""
-    # Author: Praveen Kumar Jayswal — audit log cleanup
-    db = TestSession()
-    db.query(AuthAuditLog).delete()
-    db.commit()
-    db.close()
-
-    yield
+def isolate_test_db():
+    """Roll back every write a test makes (audit log, appointments,
+    document requests, citizen erasure, ...), not just the audit log."""
+    global _active_factory
+    connection = test_engine.connect()
+    transaction = connection.begin()
+    _active_factory = sessionmaker(
+        bind=connection, join_transaction_mode="create_savepoint"
+    )
+    try:
+        yield
+    finally:
+        _active_factory = _SessionFactory
+        transaction.rollback()
+        connection.close()
 
 
 def override_get_db():

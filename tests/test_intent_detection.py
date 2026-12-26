@@ -14,6 +14,8 @@ Run:
 
 import os
 import pytest
+pytest.importorskip("elevenlabs", reason="elevenlabs not installed")
+
 from elevenlabs.client import ElevenLabs
 from elevenlabs.types import (
     AgentConfig as ELAgentConfig,

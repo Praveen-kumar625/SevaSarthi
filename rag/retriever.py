@@ -81,19 +81,21 @@ def search(
 
     retrieval_results = []
     for match in results.matches:
+        metadata = match.metadata or {}
         retrieval_results.append(RetrievalResult(
-            text=match.metadata.get("text", ""),
-            category=match.metadata.get("category", ""),
-            doc_type=match.metadata.get("doc_type", ""),
-            title=match.metadata.get("title", ""),
-            score=match.score,
+            text=metadata.get("text", ""),
+            category=metadata.get("category", ""),
+            doc_type=metadata.get("doc_type", ""),
+            title=metadata.get("title", ""),
+            score=match.score or 0.0,
         ))
 
+    # Never log the citizen's raw question (may carry PII); length only.
     logger.info(
-        f"RAG search | query='{query[:50]}' | lang={language} | "
+        f"RAG search | query_len={len(query)} | lang={language} | "
         f"results={len(retrieval_results)} | top_score={retrieval_results[0].score:.3f}"
         if retrieval_results else
-        f"RAG search | query='{query[:50]}' | lang={language} | results=0"
+        f"RAG search | query_len={len(query)} | lang={language} | results=0"
     )
 
     return retrieval_results

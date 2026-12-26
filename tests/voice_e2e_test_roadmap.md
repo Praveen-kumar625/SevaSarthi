@@ -12,7 +12,7 @@ Speak these to the agent and verify the expected outcomes.
 **Test citizen for auth (use one of these):**
 - Rajesh Sharma: use the seed record in api/seed_data.py (2 applications: passport additional documents needed + Aadhaar card approved)
 - John Fernandes: use the seed record in api/seed_data.py
-- Ayse Celik: last 4 digits "0464", DOB "30 November 1995", father initial "M" (rejected civil_registry)
+- Kavita Nair: last 4 digits "0442", DOB "30 November 1995", father initial "M" (rejected civil_registry)
 - Arjun Joshi: use the seed record in api/seed_data.py (passport additional documents needed)
 
 ---
@@ -22,7 +22,7 @@ Speak these to the agent and verify the expected outcomes.
 ### A1 — Working Hours
 > "What are your working hours?"
 
-**Expected:** Agent answers from knowledge base (Monday-Friday, 8AM-5PM or similar). No auth required.
+**Expected:** Agent answers from knowledge base (Monday-Friday, 9AM-5PM demo timing, marked unverified). No auth required.
 
 - [ ] Answered from knowledge base
 - [ ] No auth prompt triggered
@@ -128,7 +128,7 @@ After successful auth as Rajesh:
 - [ ] Notes/office mentioned if available
 
 ### C3 — Rejected Application (Appeal Guidance)
-*Auth as Ayse (last 4: "0464", DOB: "30 November 1995", father: "M")*
+*Auth as Kavita (last 4: "0442", DOB: "30 November 1995", father: "M")*
 > "Check my application status"
 
 **Expected:** Civil registry application rejected — agent mentions appeal rights (30 days).
@@ -138,7 +138,7 @@ After successful auth as Rajesh:
 - [ ] RAG chain triggered (appeal info from knowledge base)
 
 ### C4 — Additional Documents Needed
-*Auth as Arjun (last 4: "0782", DOB: "25 December 1988", father: "Y")*
+*Auth as Arjun (last 4: "0778", DOB: "25 December 1988", father: "D")*
 > "What's my application status?"
 
 **Expected:** Passport needs additional docs — agent lists required documents (RAG chain).

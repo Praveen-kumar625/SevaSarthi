@@ -59,4 +59,4 @@ Author: Praveen Kumar Jayswal
 | State portal | Respective state registration portal |
 | Helpline | 1800-xxx-xxxx (toll-free) |
 
-**Office hours:** Weekdays 10:00 – 17:00 (may vary by office)
+**Office hours:** Weekdays 09:00 – 17:00 (demo timing, unverified; may vary by office — confirm locally)

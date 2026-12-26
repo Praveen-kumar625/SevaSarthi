@@ -12,40 +12,42 @@ Uses the same pattern as status_check multi-app listing:
 - Turn 2: user selects → book and mark completed
 """
 
+import re
+
 import httpx
 from langchain_core.messages import AIMessage, HumanMessage
 
 from agent.state import AgentState
 from agent.logging_config import get_logger
-from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken
+from agent.nodes.utils import mark_completed, get_honorific, format_date_spoken, format_time_spoken, api_base, trusted_headers
 
 logger = get_logger(__name__)
 
-API_BASE = "http://localhost:8080"
+API_BASE = api_base()
 
 SERVICE_TYPES = {
     "passport": {
         "hi": "पासपोर्ट",
         "en": "passport",
         "keywords_hi": ["पासपोर्ट", "passport"],
-        "keywords_en": ["passport"],
+        "keywords_en": ["passport", "pasport"],
     },
     "id_card": {
         "hi": "आधार कार्ड",
         "en": "ID card",
-        "keywords_hi": ["आधार", "आधार कार्ड", "पहचान पत्र"],
-        "keywords_en": ["id card", "identity card", "id"],
+        "keywords_hi": ["आधार", "आधार कार्ड", "पहचान पत्र", "aadhaar"],
+        "keywords_en": ["id card", "identity card", "aadhaar"],
     },
     "driver_license": {
         "hi": "ड्राइविंग लाइसेंस",
         "en": "driver's license",
-        "keywords_hi": ["ड्राइविंग लाइसेंस", "लाइसेंस"],
-        "keywords_en": ["driver", "license", "driving"],
+        "keywords_hi": ["ड्राइविंग लाइसेंस", "लाइसेंस", "licence", "license"],
+        "keywords_en": ["driver", "license", "licence", "driving"],
     },
     "civil_registry": {
         "hi": "नागरिक पंजीकरण",
         "en": "civil registry",
-        "keywords_hi": ["जन्म प्रमाण पत्र", "निवास", "विवाह", "पंजीकरण"],
+        "keywords_hi": ["जन्म प्रमाण पत्र", "निवास", "विवाह", "पंजीकरण", "janm praman"],
         "keywords_en": ["civil", "birth certificate", "residence", "marriage"],
     },
 }
@@ -70,8 +72,10 @@ def _detect_service_type(messages: list, language: str) -> str | None:
             continue
         normalized = _normalize(msg.content)
         for svc_type, info in SERVICE_TYPES.items():
-            key = "keywords_hi" if language != "en" else "keywords_en"
-            for keyword in info[key]:
+            # Both keyword sets: a Hindi speaker may say "ID card"
+            # and an English speaker "janm praman patra"; asking
+            # again for a slot already given helps nobody.
+            for keyword in info["keywords_hi"] + info["keywords_en"]:
                 if _normalize(keyword) in normalized:
                     return svc_type
     return None
@@ -80,7 +84,7 @@ def _detect_service_type(messages: list, language: str) -> str | None:
 def _fetch_appointments(citizen_id: int) -> list[dict]:
     """Call government API to get existing appointments."""
     try:
-        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", timeout=5.0)
+        r = httpx.get(f"{API_BASE}/appointments/{citizen_id}", headers=trusted_headers(), timeout=5.0)
         if r.status_code == 200:
             return r.json()
         return []
@@ -107,7 +111,7 @@ def _book_via_api(citizen_id: int, service_type: str, preferred_date: str | None
             "service_type": service_type,
             "preferred_date": preferred_date,
         }
-        r = httpx.post(f"{API_BASE}/appointments", json=payload, timeout=5.0)
+        r = httpx.post(f"{API_BASE}/appointments", json=payload, headers=trusted_headers(), timeout=5.0)
         if r.status_code == 200:
             return r.json(), None
 
@@ -135,8 +139,12 @@ def _detect_slot_selection(messages: list, slots: list[dict]) -> dict | None:
         return None
 
     # Check for number/ordinal keywords ("first", "1", "second", etc.)
+    # Word boundaries matter: substring matching read "do" inside
+    # "don't" and "2" inside a year as a slot choice, booking a
+    # slot the citizen never picked.
     for keyword, idx in SLOT_KEYWORDS.items():
-        if keyword in last_msg and idx < len(slots):
+        if idx < len(slots) and re.search(
+                r"(?<!\w)" + re.escape(keyword) + r"(?!\w)", last_msg):
             return slots[idx]
 
     # Check for date/office keywords in the message
@@ -152,7 +160,9 @@ def _slots_were_offered(messages: list) -> bool:
     for m in reversed(messages):
         if isinstance(m, AIMessage) or getattr(m, "type", "") == "ai":
             content = m.content.lower()
-            if "option" in content and ("which" in content or "कौन सा" in content):
+            offered_en = "option" in content and "which" in content
+            offered_hi = ("विकल्प" in content or "option" in content) and ("कौन सा" in content or "चुन" in content)
+            if offered_en or offered_hi:
                 return True
     return False
 
@@ -163,7 +173,9 @@ def appointment_book(state: AgentState) -> dict:
     language = state.get("language", "en")
     messages = state.get("messages", [])
 
-    if not profile:
+    if not profile or not profile.get("citizen_id"):
+        # A profile without citizen_id cannot book: ask for
+        # verification instead of calling the API with None.
         msg = ("I need to verify your identity before booking an appointment."
                if language == "en" else
                "अपॉइंटमेंट बुक करने से पहले मुझे आपकी पहचान की पुष्टि करनी होगी।")
@@ -234,6 +246,7 @@ def appointment_book(state: AgentState) -> dict:
         }
 
     # Check if user is selecting from previously offered slots
+    unclear_selection = False
     if _slots_were_offered(messages):
         selected = _detect_slot_selection(messages, slots)
         if selected:
@@ -270,14 +283,23 @@ def appointment_book(state: AgentState) -> dict:
                 "api_calls_count": _api_calls,
             }
 
-    # First turn: present available slots — don't mark completed so we come back
+        # Slots were offered but the reply named none of them:
+        # say so plainly and re-ask, instead of silently repeating
+        # the same list as if it were the first turn.
+        unclear_selection = True
+
+    # Present available slots — don't mark completed so we come back
     if language == "en":
-        msg = f"{first_name}, here are the available {svc_name} slots. "
+        msg = (f"{first_name}, I could not tell which option you mean. "
+               f"Please say option 1, 2 or 3. " if unclear_selection else
+               f"{first_name}, here are the available {svc_name} slots. ")
         for i, slot in enumerate(slots, 1):
             msg += f"Option {i}: {format_date_spoken(slot['date'])} at {format_time_spoken(slot['time'])}, {slot['office']}. "
         msg += "Which one would you prefer?"
     else:
-        msg = f"{first_name}, {svc_name} सेवा के लिए खाली समय ये हैं। "
+        msg = (f"{first_name}, मुझे समझ नहीं आया कि आप कौन सा विकल्प चाहते हैं। "
+               f"कृपया विकल्प 1, 2 या 3 कहिए। " if unclear_selection else
+               f"{first_name}, {svc_name} सेवा के लिए खाली समय ये हैं। ")
         for i, slot in enumerate(slots, 1):
             msg += f"विकल्प {i}: {slot['date']} को {slot['time']} बजे, {slot['office']}। "
         msg += "आप कौन सा समय लेना चाहेंगे?"

@@ -15,7 +15,7 @@ Indian language. Fees are denominated in INR (₹).
 import argparse
 import hashlib
 
-from api.models import Base, Citizen, Application, Appointment, DocumentRequest, Office, SessionLocal, engine, init_db
+from api.models import Citizen, Application, Appointment, DocumentRequest, Office, SessionLocal, init_db
 
 
 def hash_aadhaar(aadhaar: str) -> str:
@@ -179,6 +179,9 @@ SEED_APPLICATIONS = [
 ]
 
 # Author: Praveen Kumar Jayswal — Indian service offices (city defaults to Indian cities)
+# Demo hours: canonical unverified value 09:00-17:00 Mon-Fri in
+# data/canonical_facts.json; Bengaluru 08:00-16:00 is the named
+# seed-only exception recorded there, not a general claim.
 SEED_OFFICES = [
     Office(name="Aadhaar Seva Kendra, Delhi", city="Delhi",
            services="passport,id_card", open_time="09:00", close_time="17:00", slot_duration_min=60),

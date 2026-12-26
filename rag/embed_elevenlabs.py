@@ -91,6 +91,9 @@ def _chunk_markdown(text: str, doc_name: str) -> list[Chunk]:
 
 def chunk_all_docs() -> list[Chunk]:
     """Chunk all ElevenLabs documentation files."""
+    if not DOCS_DIR.is_dir():
+        raise FileNotFoundError(f"ElevenLabs docs directory not found: {DOCS_DIR}")
+
     all_chunks = []
 
     for md_file in sorted(DOCS_DIR.glob("*.md")):
@@ -113,6 +116,12 @@ def run(reset: bool = False, validate_after: bool = False):
     pc = Pinecone(api_key=api_key)
     openai_client = OpenAI()
 
+    # Chunk first: a missing/empty source must fail loudly before
+    # --reset deletes the existing index or zero vectors are upserted.
+    chunks = chunk_all_docs()
+    if not chunks:
+        raise ValueError(f"No chunks produced from {DOCS_DIR}; index left untouched")
+
     # Ensure index
     existing = [idx.name for idx in pc.list_indexes()]
     if reset and INDEX_NAME in existing:
@@ -132,9 +141,6 @@ def run(reset: bool = False, validate_after: bool = False):
         while not pc.describe_index(INDEX_NAME).status.get("ready", False):
             logger.info("Waiting for index...")
             time.sleep(2)
-
-    # Chunk
-    chunks = chunk_all_docs()
 
     # Embed
     vectors = []

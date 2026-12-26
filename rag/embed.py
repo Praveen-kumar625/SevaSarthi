@@ -160,12 +160,16 @@ def run(reset: bool = False, validate_after: bool = False, validate_only: bool =
         validate(pc, openai_client)
         return
 
-    # Step 1: Ensure index
-    ensure_index(pc, reset=reset)
-
-    # Step 2: Chunk documents
+    # Step 1: Chunk documents first, so a missing/empty knowledge
+    # base fails loudly before --reset deletes the existing index
+    # or zero vectors are silently upserted.
     chunks = chunk_all_documents()
     logger.info(f"Total chunks: {len(chunks)}")
+    if not chunks:
+        raise ValueError("No chunks produced from knowledge base; index left untouched")
+
+    # Step 2: Ensure index
+    ensure_index(pc, reset=reset)
 
     # Step 3: Embed
     vectors = embed_chunks(openai_client, chunks)

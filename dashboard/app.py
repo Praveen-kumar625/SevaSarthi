@@ -15,8 +15,10 @@ Run:
     python -m streamlit run dashboard/app.py
 """
 
+import hmac
 import os
 import sys
+import time
 from datetime import datetime, timedelta
 
 import pandas as pd
@@ -63,6 +65,37 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+def _dashboard_login_gate() -> None:
+    """Password gate for analytics, active only when configured.
+
+    Set DASHBOARD_PASSWORD in the dashboard service environment to
+    require it before any data is shown. Unset keeps the current
+    open behaviour (local demo) but says so visibly, so an open
+    deployed dashboard is never mistaken for a protected one.
+    This is a shared-password stopgap, not user accounts/SSO.
+    """
+    password = os.getenv("DASHBOARD_PASSWORD", "")
+    if not password:
+        st.warning(
+            "Dashboard login is not configured (DASHBOARD_PASSWORD is unset). "
+            "Anyone with this link can see analytics. Set it before sharing."
+        )
+        return
+    if st.session_state.get("dashboard_authenticated"):
+        return
+    entered = st.text_input("Dashboard password", type="password")
+    if st.button("Log in"):
+        if hmac.compare_digest(entered, password):
+            st.session_state["dashboard_authenticated"] = True
+            st.rerun()
+        else:
+            st.error("Incorrect password.")
+    st.stop()
+
+
+_dashboard_login_gate()
+
+
 def normalize_database_url(url: str) -> str:
     """Use the installed psycopg2 driver for plain PostgreSQL URLs.
 
@@ -103,13 +136,21 @@ def load_auth_audit_logs() -> pd.DataFrame:
         return pd.DataFrame()
 
 
+from dashboard.metrics import count_auth_outcomes, format_rate
+
+
 def get_filtered_data():
     """Load and filter data based on sidebar date range. Returns (df, auth_df) or stops."""
     df = load_conversation_logs()
     auth_df = load_auth_audit_logs()
 
     if df.empty:
-        st.info("No conversation data yet. When citizens start talking to SevaSarthi, analytics will appear here.")
+        st.info(
+            "No conversation data found in this demo database yet. "
+            "If conversations have happened, the database may be "
+            "unreachable or DATABASE_URL may point elsewhere — an "
+            "empty table and a failed read look the same here."
+        )
         st.stop()
 
     df["timestamp"] = pd.to_datetime(df["timestamp"])
@@ -124,9 +165,19 @@ def get_filtered_data():
         df = df[df["timestamp"] > now - timedelta(days=30)]
 
     if df.empty:
-        st.info("No data for the selected date range.")
+        st.info("No conversation data for the selected date range (sample size 0). Widen the date range to see earlier demo conversations.")
         st.stop()
 
+    # Demo/sample labelling: seed citizens are fictional and these
+    # logs are only the conversations recorded against this demo
+    # database. Auth audit rows are all-time; the sidebar date range
+    # filters conversation rows only.
+    st.caption(
+        f"Demo data — seed citizens are fictional; not official "
+        f"government statistics. Sample: {len(df)} request(s) in the "
+        f"selected date range; {len(auth_df)} auth audit row(s), "
+        f"all-time (not date-filtered). Every rate shows n/denominator."
+    )
     return df, auth_df
 
 
@@ -142,16 +193,20 @@ def page_overview():
     avg_response_ms = df["response_time_ms"].mean() if df["response_time_ms"].notna().any() else 0
     escalated = (df["intent"] == "escalate").sum()
     resolved = total_requests - escalated
-    resolution_rate = resolved / max(1, total_requests) * 100
-    escalation_rate = escalated / max(1, total_requests) * 100
 
     # KPIs
     col1, col2, col3, col4, col5 = st.columns(5)
     col1.metric("Total Requests", total_requests)
     col2.metric("Conversations", unique_conversations)
-    col3.metric("Avg Response", f"{avg_response_ms:.0f}ms")
-    col4.metric("Resolution Rate", f"{resolution_rate:.0f}%")
-    col5.metric("Escalation Rate", f"{escalation_rate:.1f}%")
+    response_n = int(df["response_time_ms"].notna().sum())
+    col3.metric("Avg Response", f"{avg_response_ms:.0f}ms" if response_n else "N/A")
+    col4.metric("Not-Escalated Rate", format_rate(resolved, total_requests, decimals=0))
+    col5.metric("Escalation Rate", format_rate(escalated, total_requests))
+    st.caption(
+        f"Avg response over n={response_n} of {total_requests} requests. "
+        f"'Not-escalated' only means the intent was not escalate; it is "
+        f"not confirmed resolution."
+    )
 
     st.divider()
 
@@ -170,6 +225,7 @@ def page_overview():
         turns.columns = ["conversation_id", "turns"]
         avg_turns = turns["turns"].mean()
         st.metric("Average Turns", f"{avg_turns:.1f}")
+        st.caption(f"Over {len(turns)} conversation(s).")
         st.bar_chart(turns["turns"].value_counts().sort_index())
 
     st.divider()
@@ -195,7 +251,7 @@ def page_overview():
             else:
                 st.info("Direct escalation — no prior intent")
         else:
-            st.success("No escalations in this period")
+            st.info(f"No escalations in this sample: {format_rate(0, total_requests)} of requests.")
 
 
 # =====================================================
@@ -217,17 +273,24 @@ def page_intents():
         st.subheader("Intent Summary")
         intent_table = df.groupby("intent").agg(
             count=("intent", "size"),
+            response_n=("response_time_ms", "count"),
             avg_response_ms=("response_time_ms", "mean"),
         ).reset_index()
-        intent_table["avg_response_ms"] = intent_table["avg_response_ms"].round(0).astype(int)
-        intent_table.columns = ["Intent", "Count", "Avg Response (ms)"]
+        intent_table["share"] = [
+            format_rate(c, len(df)) for c in intent_table["count"]
+        ]
+        intent_table["avg_response_ms"] = intent_table["avg_response_ms"].round(0).astype("Int64")
+        intent_table = intent_table[["intent", "count", "share", "response_n", "avg_response_ms"]]
+        intent_table.columns = ["Intent", "Count", "Share of Requests", "Timed (n)", "Avg Response (ms)"]
         st.dataframe(intent_table, hide_index=True, use_container_width=True)
+        st.caption(f"Share denominator: {len(df)} request(s) in range. Avg response uses only the Timed (n) rows per intent.")
 
     st.divider()
 
     st.subheader("Response Time")
 
     if df["response_time_ms"].notna().any():
+        st.caption(f"Response-time sample: n={int(df['response_time_ms'].notna().sum())} of {len(df)} requests.")
         col1, col2, col3, col4 = st.columns(4)
         col1.metric("Min", f"{df['response_time_ms'].min():.0f}ms")
         col2.metric("P50", f"{df['response_time_ms'].median():.0f}ms")
@@ -295,9 +358,14 @@ def page_auth():
 
     if not auth_df.empty:
         auth_df["timestamp"] = pd.to_datetime(auth_df["timestamp"])
-        success_count = (auth_df["result"] == "success").sum()
-        failure_count = (auth_df["result"] == "failure").sum()
-        col3.metric("Auth Success Rate", f"{success_count / max(1, success_count + failure_count) * 100:.0f}%")
+        success_count, failure_count, other_count = count_auth_outcomes(auth_df["result"])
+        col3.metric("Auth Success Rate", format_rate(success_count, success_count + failure_count, decimals=0))
+        st.caption(
+            f"Auth audit sample: {len(auth_df)} all-time row(s); denominator is "
+            f"success + failure only, {other_count} non-auth row(s) such as "
+            f"handoffs excluded. Authenticated/unauthenticated counts above "
+            f"cover {len(df)} request(s) in the selected date range."
+        )
 
         col1, col2 = st.columns(2)
 
@@ -307,7 +375,7 @@ def page_auth():
             if not failures.empty:
                 st.bar_chart(failures["failure_reason"].value_counts())
             else:
-                st.success("No auth failures")
+                st.info(f"No auth failures in this sample: {format_rate(0, success_count + failure_count)} of auth attempts.")
 
         with col2:
             st.caption("Auth Methods")
@@ -315,7 +383,7 @@ def page_auth():
             if not method_counts.empty:
                 st.bar_chart(method_counts)
     else:
-        col3.metric("Auth Success Rate", "N/A")
+        col3.metric("Auth Success Rate", format_rate(0, 0))
 
     st.divider()
 
@@ -330,13 +398,18 @@ def page_auth():
     with col2:
         lang_table = df.groupby("language").agg(
             count=("language", "size"),
-            auth_rate=("auth_status", lambda x: (x == "authenticated").mean() * 100),
+            auth_count=("auth_status", lambda x: (x == "authenticated").sum()),
             avg_response_ms=("response_time_ms", "mean"),
         ).reset_index()
-        lang_table["auth_rate"] = lang_table["auth_rate"].round(0).astype(int)
-        lang_table["avg_response_ms"] = lang_table["avg_response_ms"].round(0).astype(int)
-        lang_table.columns = ["Language", "Requests", "Auth Rate (%)", "Avg Response (ms)"]
+        lang_table["auth_rate"] = [
+            format_rate(a, c, decimals=0)
+            for a, c in zip(lang_table["auth_count"], lang_table["count"])
+        ]
+        lang_table["avg_response_ms"] = lang_table["avg_response_ms"].round(0).astype("Int64")
+        lang_table = lang_table[["language", "count", "auth_count", "auth_rate", "avg_response_ms"]]
+        lang_table.columns = ["Language", "Requests", "Authenticated", "Auth Rate", "Avg Response (ms)"]
         st.dataframe(lang_table, hide_index=True, use_container_width=True)
+        st.caption("Auth rate denominator: requests in that language, in the selected date range.")
 
 
 # =====================================================
@@ -353,9 +426,11 @@ def page_knowledge():
         avg_rag = rag_df["rag_score"].mean()
         low_score = rag_df[rag_df["rag_score"] < 0.4]
 
+        scored_n = int(rag_df["rag_score"].notna().sum())
         col1.metric("Total RAG Queries", len(rag_df))
-        col2.metric("Avg Score", f"{avg_rag:.2f}")
-        col3.metric("Low Score (<0.4)", len(low_score))
+        col2.metric("Avg Score", f"{avg_rag:.2f}" if scored_n else "N/A")
+        col3.metric("Low Score Rate (<0.4)", format_rate(len(low_score), len(rag_df)))
+        st.caption(f"Avg score over n={scored_n} scored of {len(rag_df)} RAG queries, out of {len(df)} requests in range.")
 
         st.divider()
 
@@ -374,9 +449,9 @@ def page_knowledge():
                 st.dataframe(gaps, hide_index=True, use_container_width=True)
                 st.caption("Consider adding more content to the knowledge base for these topics.")
             else:
-                st.success("No knowledge gaps — all queries scored above 0.4")
+                st.info(f"No low-score queries in this sample: {format_rate(0, len(rag_df))} scored below 0.4. That is not proof the knowledge base has no gaps.")
     else:
-        st.info("No RAG queries logged yet. FAQ conversations will populate this section.")
+        st.info(f"No RAG queries in this sample (0 of {len(df)} requests). FAQ conversations will populate this section.")
 
 
 # =====================================================
@@ -394,6 +469,8 @@ def page_flows():
     if conversations.empty:
         st.info("No conversation flow data yet. Conversations will populate this section.")
         return
+
+    st.caption(f"Flow sample: {len(conversations)} conversation(s), {len(flow_df)} request(s) with an intent, in the selected date range.")
 
     # Sankey diagram
     st.subheader("Intent Transition Flow")
@@ -499,6 +576,7 @@ def page_flows():
     col1.metric("Single-Intent", (conversations["depth"] == 1).sum())
     col2.metric("Multi-Intent", (conversations["depth"] > 1).sum())
     col3.metric("Avg Intents/Conv", f"{conversations['depth'].mean():.1f}")
+    st.caption(f"Single/multi counts and average cover {len(conversations)} conversation(s).")
     st.bar_chart(conversations["depth"].value_counts().sort_index())
 
 
@@ -519,9 +597,9 @@ def page_health():
     anomalies = []
 
     if escalation_rate > 20:
-        anomalies.append(("🔴", "High Escalation Rate", f"{escalation_rate:.1f}% (threshold: 20%)"))
+        anomalies.append(("🔴", "High Escalation Rate", f"{format_rate(escalated, total_requests)} (threshold: 20%)"))
     elif escalation_rate > 10:
-        anomalies.append(("🟡", "Elevated Escalation Rate", f"{escalation_rate:.1f}% (threshold: 20%)"))
+        anomalies.append(("🟡", "Elevated Escalation Rate", f"{format_rate(escalated, total_requests)} (threshold: 20%)"))
 
     if df["response_time_ms"].notna().any():
         if avg_response_ms > 3000:
@@ -530,19 +608,22 @@ def page_health():
             anomalies.append(("🟡", "Elevated Response Latency", f"{avg_response_ms:.0f}ms avg (threshold: 3000ms)"))
 
     auth_fail_rate = 0
+    auth_success = auth_failures = auth_other = 0
     if not auth_df.empty:
-        total_auth = len(auth_df)
-        auth_failures = (auth_df["result"] == "failure").sum()
-        auth_fail_rate = auth_failures / max(1, total_auth) * 100
+        # Denominator success + failure only, as on the Auth page;
+        # handoff rows in this table are not auth attempts.
+        auth_success, auth_failures, auth_other = count_auth_outcomes(auth_df["result"])
+        auth_attempts = auth_success + auth_failures
+        auth_fail_rate = auth_failures / auth_attempts * 100 if auth_attempts else 0
         if auth_fail_rate > 30:
-            anomalies.append(("🔴", "High Auth Failure Rate", f"{auth_fail_rate:.0f}% ({auth_failures}/{total_auth})"))
+            anomalies.append(("🔴", "High Auth Failure Rate", f"{format_rate(auth_failures, auth_attempts, decimals=0)} (threshold: 30%)"))
         elif auth_fail_rate > 15:
-            anomalies.append(("🟡", "Elevated Auth Failure Rate", f"{auth_fail_rate:.0f}% ({auth_failures}/{total_auth})"))
+            anomalies.append(("🟡", "Elevated Auth Failure Rate", f"{format_rate(auth_failures, auth_attempts, decimals=0)} (threshold: 30%)"))
 
     if resolution_rate < 70:
-        anomalies.append(("🔴", "Low Resolution Rate", f"{resolution_rate:.0f}% (threshold: 70%)"))
+        anomalies.append(("🔴", "Low Not-Escalated Rate", f"{format_rate(resolved, total_requests, decimals=0)} (threshold: 70%)"))
     elif resolution_rate < 85:
-        anomalies.append(("🟡", "Below Target Resolution", f"{resolution_rate:.0f}% (threshold: 85%)"))
+        anomalies.append(("🟡", "Below Target Not-Escalated Rate", f"{format_rate(resolved, total_requests, decimals=0)} (threshold: 85%)"))
 
     df_hourly = df.copy()
     df_hourly["hour"] = df_hourly["timestamp"].dt.floor("h")
@@ -556,7 +637,11 @@ def page_health():
             anomalies.append(("🟡", "Volume Drop", f"Last hour: {last_hour} (avg: {avg_hourly:.0f})"))
 
     if not anomalies:
-        st.success("All systems healthy — no anomalies detected")
+        st.info(
+            f"No threshold anomalies in this sample ({total_requests} request(s) "
+            f"in range, {len(auth_df)} all-time auth audit row(s)). A small "
+            f"demo sample can hide real problems; this is not a health guarantee."
+        )
     else:
         for icon, title, detail in anomalies:
             st.warning(f"{icon} **{title}** — {detail}")
@@ -565,10 +650,16 @@ def page_health():
 
     st.subheader("Thresholds")
     col1, col2, col3, col4 = st.columns(4)
-    col1.metric("Escalation Rate", f"{escalation_rate:.1f}%")
-    col2.metric("Avg Response", f"{avg_response_ms:.0f}ms")
-    col3.metric("Auth Fail Rate", f"{auth_fail_rate:.0f}%" if not auth_df.empty else "N/A")
-    col4.metric("Resolution Rate", f"{resolution_rate:.0f}%")
+    response_n = int(df["response_time_ms"].notna().sum())
+    col1.metric("Escalation Rate", format_rate(escalated, total_requests))
+    col2.metric("Avg Response", f"{avg_response_ms:.0f}ms" if response_n else "N/A")
+    col3.metric("Auth Fail Rate", format_rate(auth_failures, auth_success + auth_failures, decimals=0))
+    col4.metric("Not-Escalated Rate", format_rate(resolved, total_requests, decimals=0))
+    st.caption(
+        f"Avg response over n={response_n} of {total_requests} requests. "
+        f"Auth denominator excludes {auth_other} non-auth row(s) such as handoffs. "
+        f"'Not-escalated' is not confirmed resolution."
+    )
 
 
 # =====================================================
@@ -578,7 +669,11 @@ def page_insights():
     st.header("AI Insights")
     df, auth_df = get_filtered_data()
 
-    st.caption("Powered by GPT-4o + ElevenLabs documentation RAG")
+    st.caption(
+        f"Powered by GPT-4o + ElevenLabs documentation RAG. Input sample: "
+        f"{len(df)} request(s) in range, {len(auth_df)} all-time auth audit "
+        f"row(s), from the demo database with fictional seed citizens."
+    )
 
     if st.button("Generate Insights"):
         with st.spinner("Analyzing metrics and platform documentation..."):
@@ -594,7 +689,7 @@ def page_insights():
                 detail = insight.get("detail", "")
                 st.info(f"{icon} **[{itype.upper()}] {title}**\n\n{detail}")
         else:
-            st.success("No recommendations at this time.")
+            st.info(f"No recommendations returned for this sample of {len(df)} request(s). That is not proof there is nothing to improve.")
 
     st.divider()
     st.caption("Note: Insight quality improves with more conversation data. Current recommendations may be generic with limited data volume.")
@@ -608,6 +703,7 @@ def page_logs():
     df, _ = get_filtered_data()
 
     recent = df.head(100)[["timestamp", "conversation_id", "intent", "workflow_node", "auth_status", "language", "message_count", "response_time_ms"]]
+    st.caption(f"Showing {len(recent)} of {len(df)} request(s) in the selected date range, newest first.")
     st.dataframe(recent, hide_index=True, use_container_width=True)
 
 
@@ -712,8 +808,7 @@ def page_node_details():
                 node_total = len(node_df[node_df["service_node_name"] == node])
                 node_tc = len(tc_df[tc_df["service_node_name"] == node])
                 if node_tc > 0:
-                    rate = node_tc / node_total * 100
-                    st.text(f"  {node}: {node_tc}/{node_total} ({rate:.0f}%)")
+                    st.text(f"  {node}: {format_rate(node_tc, node_total, decimals=0)}")
         else:
             st.info("No tool chains triggered yet. Tool chains activate when status_check finds additional_docs_needed or rejected status.")
     else:
@@ -732,6 +827,7 @@ def page_node_details():
             avg_api = node_df["api_calls_count"].mean()
             st.metric("Total API Calls", int(total_api))
             st.metric("Avg API Calls/Request", f"{avg_api:.1f}")
+            st.caption(f"Average over {len(node_df)} node execution(s) in range.")
 
         with col2:
             api_by_node = node_df.groupby("service_node_name")["api_calls_count"].sum().sort_values(ascending=False)
@@ -772,8 +868,13 @@ date_range = st.sidebar.selectbox(
 )
 
 auto_refresh = st.sidebar.checkbox("Auto-refresh (30s)", value=False)
-if auto_refresh:
-    st.rerun()
 
 # Render selected page
 pages[selection]()
+
+# Auto-refresh only after rendering, on the labelled 30s interval.
+# Rerunning immediately here would loop forever (the checkbox stays
+# checked) and the page below would never render.
+if auto_refresh:
+    time.sleep(30)
+    st.rerun()

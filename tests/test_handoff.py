@@ -30,9 +30,11 @@ class TestHandoff:
             "language": "hi",
         })
         data = r.json()
-        assert data["transferred"] is True
-        assert data["queue_position"] is not None
-        assert "operator" in data["message"].lower() or "ऑपरेटर" in data["message"]
+        # Honest demo contract (cycle 13): no operator queue exists,
+        # so no transfer claim and no invented queue position.
+        assert data["transferred"] is False
+        assert data["queue_position"] is None
+        assert "ऑपरेटर" in data["message"]
 
     def test_caller_request_handoff(self):
         r = client.post("/handoff", json={
@@ -40,7 +42,7 @@ class TestHandoff:
             "reason": "caller_request",
             "language": "hi",
         })
-        assert r.json()["transferred"] is True
+        assert r.json()["transferred"] is False
 
     def test_handoff_english(self):
         r = client.post("/handoff", json={
@@ -49,7 +51,8 @@ class TestHandoff:
             "language": "en",
         })
         data = r.json()
-        assert "transfer" in data["message"].lower()
+        assert "recorded" in data["message"].lower()
+        assert "queue" in data["message"].lower()
 
     def test_handoff_logged_in_audit(self):
         client.post("/handoff", json={
@@ -74,11 +77,13 @@ class TestGuestInfo:
 
     def test_working_hours_hi(self):
         r = client.post("/guest/info", json={
-            "question": "Kam ke ghante kya hain?",
+            "question": "काम के घंटे क्या हैं?",
             "language": "hi",
         })
         data = r.json()
-        assert "09:00" in data["answer"]
+        assert "सुबह 9:00 से शाम 5:00" in data["answer"]
+        assert "सत्यापित नहीं" in data["answer"]
+        assert data["source"] == "सामान्य जानकारी"
         assert data["requires_auth"] is False
 
     def test_working_hours_en(self):
@@ -88,18 +93,19 @@ class TestGuestInfo:
         })
         data = r.json()
         assert "09:00" in data["answer"]
+        assert "unverified" in data["answer"]
 
     def test_fee_inquiry_hi(self):
         r = client.post("/guest/info", json={
-            "question": "Shulk kitna hai?",
+            "question": "शुल्क कितना है?",
             "language": "hi",
         })
         data = r.json()
-        assert "shulk" in data["answer"].lower() or "ucret" in data["answer"].lower() or "fee" in data["answer"].lower()
+        assert "प्रोसेसिंग शुल्क" in data["answer"]
 
     def test_auth_required_flagged(self):
         r = client.post("/guest/info", json={
-            "question": "Mera application status check karna hai",
+            "question": "मेरा आवेदन स्थिति जांच करनी है",
             "language": "hi",
         })
         data = r.json()
@@ -111,7 +117,7 @@ class TestGuestInfo:
             "language": "hi",
         })
         data = r.json()
-        assert data["source"] == "Sistem" or data["source"].lower() == "system"
+        assert data["source"] == "सिस्टम"
 
     def test_address_info_en(self):
         r = client.post("/guest/info", json={
@@ -119,4 +125,5 @@ class TestGuestInfo:
             "language": "en",
         })
         data = r.json()
-        assert "office" in data["answer"].lower() or "कार्यालय" in data["answer"]
+        assert "UMANG" in data["answer"]
+        assert "citizen helpline" in data["answer"]

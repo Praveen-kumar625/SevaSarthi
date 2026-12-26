@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.models import AuthAuditLog
+from api.seed_data import generate_valid_aadhaar
 from api.server import app
 from tests.conftest import TestSession
 
@@ -20,8 +21,10 @@ from tests.conftest import TestSession
 
 client = TestClient(app)
 
-AADHAAR_ARUN = "123456789012"
-AADHAAR_PRIYA = "987654321090"
+# Same generated Aadhaars as the conftest seed (production seed first-10s).
+# Never the banned placeholder 123456789012: validate_aadhaar rejects it.
+AADHAAR_ARUN = generate_valid_aadhaar("3100000001")
+AADHAAR_PRIYA = generate_valid_aadhaar("3100000002")
 
 
 class TestAadhaarAuth:
@@ -39,7 +42,9 @@ class TestAadhaarAuth:
         data = r.json()
         assert data["is_error"] is False
         assert data["citizen_profile"]["first_name"] == "Arun"
-        assert data["citizen_profile"]["application_status"] == "in_review"
+        # Latest application wins in the profile: 2024-IN-0024 (approved).
+        assert data["citizen_profile"]["application_ref"] == "2024-IN-0024"
+        assert data["citizen_profile"]["application_status"] == "approved"
 
     def test_invalid_format_rejected_before_db(self):
         r = client.post("/auth/verify/aadhaar", json={
@@ -59,7 +64,7 @@ class TestAadhaarAuth:
         })
         data = r.json()
         assert data["is_error"] is True
-        assert "जन्म तिथि" in data["message"] or "date" in data["message"].lower()
+        assert data["message"] == "Date of birth did not match."
 
     def test_aadhaar_not_found(self):
         r = client.post("/auth/verify/aadhaar", json={
@@ -69,7 +74,17 @@ class TestAadhaarAuth:
         })
         data = r.json()
         assert data["is_error"] is True
-        assert "नहीं मिला" in data["message"] or "not found" in data["message"].lower()
+        assert data["message"] == "Aadhaar number not found in our records."
+
+    def test_placeholder_aadhaar_rejected(self):
+        r = client.post("/auth/verify/aadhaar", json={
+            "aadhaar": "123456789012",
+            "date_of_birth": "15/03/1990",
+            "session_id": "s4b",
+        })
+        data = r.json()
+        assert data["is_error"] is True
+        assert data["message"] == "Invalid Aadhaar (placeholder value not allowed)"
 
     def test_too_short_aadhaar(self):
         r = client.post("/auth/verify/aadhaar", json={
@@ -124,7 +139,7 @@ class TestAppRefAuth:
         })
         data = r.json()
         assert data["is_error"] is True
-        assert "उपनाम" in data["message"] or "surname" in data["message"].lower() or "Soyad" in data["message"]
+        assert data["message"] == "Last name did not match."
 
     def test_invalid_app_ref_format(self):
         r = client.post("/auth/verify/app-ref", json={
@@ -144,7 +159,7 @@ class TestAppRefAuth:
         })
         data = r.json()
         assert data["is_error"] is True
-        assert "नहीं मिला" in data["message"] or "not found" in data["message"].lower() or "bulunamadi" in data["message"]
+        assert data["message"] == "Application reference not found in our records."
 
 
 class TestWebhookAuth:
@@ -154,13 +169,25 @@ class TestWebhookAuth:
 
     def test_webhook_uses_aadhaar_last4(self):
         r = client.post("/auth/verify/webhook", json={
-            "aadhaar_last4": "9012",
+            "aadhaar_last4": AADHAAR_ARUN[-4:],
             "date_of_birth": "15/03/1990",
             "father_initial": "R",
         })
-        # Generic error on mismatch; no raw Aadhaar leaked
-        assert r.status_code in (200, 401)
-        assert "987654321090" not in str(r.json())
+        assert r.status_code == 200
+        data = r.json()
+        assert data["is_error"] is False
+        assert data["citizen_profile"]["first_name"] == "Arun"
+        assert AADHAAR_ARUN not in str(data)
+        assert AADHAAR_PRIYA not in str(data)
+
+    def test_webhook_wrong_last4_generic_401(self):
+        r = client.post("/auth/verify/webhook", json={
+            "aadhaar_last4": "9999",
+            "date_of_birth": "15/03/1990",
+            "father_initial": "R",
+        })
+        assert r.status_code == 401
+        assert AADHAAR_ARUN not in str(r.json())
 
 
 class TestProgressiveGuidance:
@@ -175,7 +202,19 @@ class TestProgressiveGuidance:
             "session_id": "g1",
             "attempt_number": 1,
         })
-        assert "फिर" in r.json()["guidance"] or "retry" in r.json()["guidance"].lower()
+        assert r.json()["guidance"] == (
+            "The details you entered did not match. Please try again."
+        )
+
+    def test_attempt_1_guidance_hindi(self):
+        r = client.post("/auth/verify/aadhaar", json={
+            "aadhaar": "12345678901",
+            "date_of_birth": "01/01/1990",
+            "session_id": "g1hi",
+            "attempt_number": 1,
+            "language": "hi",
+        })
+        assert "phir se koshish karein" in r.json()["guidance"]
 
     def test_attempt_2_guidance_offers_alternative(self):
         r = client.post("/auth/verify/aadhaar", json={
@@ -185,7 +224,8 @@ class TestProgressiveGuidance:
             "attempt_number": 2,
         })
         guidance = r.json()["guidance"]
-        assert "अंतिम" in guidance or "application" in guidance.lower() or "aadhaar" in guidance.lower()
+        assert "one more attempt" in guidance
+        assert "application reference number" in guidance
 
     def test_attempt_3_guidance_human_transfer(self):
         r = client.post("/auth/verify/aadhaar", json={
@@ -194,7 +234,7 @@ class TestProgressiveGuidance:
             "session_id": "g3",
             "attempt_number": 3,
         })
-        assert "operator" in r.json()["guidance"].lower() or "ऑपरेटर" in r.json()["guidance"]
+        assert "transferring you to an available operator" in r.json()["guidance"]
 
 
 class TestPIISafety:

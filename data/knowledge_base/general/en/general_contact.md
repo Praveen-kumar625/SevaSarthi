@@ -9,4 +9,4 @@ Author: Praveen Kumar Jayswal
 | Portal | sevasarthi.gov.in |
 | UMANG | umang.gov.in |
 | DigiLocker | digilocker.gov.in |
-| Office hours | Weekdays 10:00 – 17:00 |
+| Office hours | Weekdays 09:00 – 17:00 (demo timing, unverified; confirm locally) |

@@ -32,6 +32,16 @@ class HandoffRequest(BaseModel):
     reason: str  # "auth_failure", "caller_request", "out_of_scope", "frustration"
     auth_attempts: int = 0
     language: str = "en"
+    # Operator summary packet from the escalate node. Accepted so the
+    # packet is not silently dropped; only its length is logged or
+    # stored, never the raw citizen summary.
+    summary: str = ""
+    # Structured operator context (cycle 19): what the citizen was
+    # doing, what already finished, whether identity was verified.
+    # Defaults keep older callers valid. No citizen_id here.
+    current_intent: str = ""
+    completed_intents: list[str] = []
+    authenticated: bool = False
 
 
 class HandoffResponse(BaseModel):
@@ -68,33 +78,33 @@ HANDOFF_REASONS = {
 GUEST_FAQ = {
     "hi": [
         {
-            "keywords": ["काम", "घंटे", "समय", "khula", "open"],
-            "answer": "नागरिक सेवाएं सोमवार से शुक्रवार, सुबह 9:00 से शाम 5:00 तक उपलब्ध हैं।",
+            "keywords": ["काम", "घंटे", "समय", "khula", "open", "kaam ke ghante", "samay", "kab khulta"],
+            "answer": "नागरिक सेवाएं इस डेमो में सोमवार से शुक्रवार, सुबह 9:00 से शाम 5:00 तक उपलब्ध हैं। यह समय सत्यापित नहीं है; कृपया संबंधित कार्यालय या आधिकारिक पोर्टल से पुष्टि करें।",
             "source": "सामान्य जानकारी",
         },
         {
-            "keywords": ["पता", "कहां", "स्थान", "निकटतम"],
+            "keywords": ["पता", "कहां", "स्थान", "निकटतम", "pata", "kahan", "nazdeek"],
             "answer": "निकटतम नागरिक सेवा कार्यालय के लिए UMANG ऐप या DigiLocker देखें, या नागरिक हेल्पलाइन पर कॉल करें।",
             "source": "सामान्य जानकारी",
         },
         {
-            "keywords": ["दस्तावेज", "जरूरी", "एविडेंस", "कागज"],
+            "keywords": ["दस्तावेज", "जरूरी", "एविडेंस", "कागज", "dastavej", "kagaz", "document chahiye"],
             "answer": "आवश्यक दस्तावेज: पहचान पत्र की प्रति, पते का प्रमाण और 2 पासपोर्ट साइज फोटो। विस्तृत जानकारी के लिए पहचान सत्यापन जरूरी है।",
             "source": "सामान्य जानकारी",
         },
         {
-            "keywords": ["शुल्क", "कीमत", "भुगतान", "खर्च"],
+            "keywords": ["शुल्क", "कीमत", "भुगतान", "खर्च", "shulk", "keemat", "kharch", "paisa kitna", "fees", "fee"],
             "answer": "प्रोसेसिंग शुल्क सेवा के प्रकार के अनुसार अलग-अलग होता है। विस्तृत शुल्क जानकारी के लिए अपनी पहचान सत्यापित करें या UMANG पोर्टल देखें।",
             "source": "सामान्य जानकारी",
         },
         {
-            "keywords": ["अपॉइंटमेंट", "बुक", "समय तय"],
+            "keywords": ["अपॉइंटमेंट", "बुक", "समय तय", "appointment", "book karna"],
             "answer": "अपॉइंटमेंट बुक करने के लिए पहचान सत्यापन जरूरी है। सत्यापन के बाद हम आपके लिए उपयुक्त तारीख और समय तय कर सकते हैं।",
             "source": "सामान्य जानकारी",
             "requires_auth": True,
         },
         {
-            "keywords": ["आवेदन", "स्थिति", "जांच"],
+            "keywords": ["आवेदन", "स्थिति", "जांच", "avedan", "stithi", "status kya"],
             "answer": "आवेदन की स्थिति देखने के लिए पहचान सत्यापन जरूरी है। आप अपने आधार नंबर या आवेदन संदर्भ संख्या से सत्यापन करा सकते हैं।",
             "source": "सामान्य जानकारी",
             "requires_auth": True,
@@ -103,7 +113,7 @@ GUEST_FAQ = {
     "en": [
         {
             "keywords": ["hours", "open", "working"],
-            "answer": "Citizen Services operates Monday to Friday, 09:00-17:00.",
+            "answer": "Citizen Services operates Monday to Friday, 09:00-17:00 in this demo. This timing is unverified; please confirm with the concerned office or official portal.",
             "source": "General Info",
         },
         {
@@ -164,7 +174,13 @@ def request_handoff(
 ):
     """Transfer caller to human operator."""
     reason_text = HANDOFF_REASONS.get(request.reason, request.reason)
-    logger.info(f"Handoff requested | session={request.session_id} | reason={request.reason}")
+    logger.info(
+        f"Handoff requested | session={request.session_id} | "
+        f"reason={request.reason} | summary_len={len(request.summary)} | "
+        f"intent={request.current_intent or '-'} | "
+        f"completed={','.join(request.completed_intents) or '-'} | "
+        f"authenticated={request.authenticated}"
+    )
 
     # Log handoff event in audit trail
     audit = AuthAuditLog(
@@ -178,19 +194,29 @@ def request_handoff(
     db.add(audit)
     db.commit()
 
-    # Simulate queue position (mock)
-    queue_position = 3
-
+    # No operator queue exists behind this demo endpoint, so there
+    # is no queue position to report and no transfer has happened:
+    # say exactly that instead of inventing position 3 (the audit
+    # row above still records the escalation event for analytics).
     if request.language == "en":
-        message = f"Transferring you to a human operator. Reason: {reason_text}. You are number {queue_position} in queue."
+        message = (
+            f"Your request to speak to a human operator has been recorded. "
+            f"Reason: {reason_text}. This demo cannot connect you to an "
+            f"operator or give a queue position; please contact the "
+            f"official helpline or office."
+        )
     else:
-        message = (f"मानव ऑपरेटर को आपका स्थानांतरण कर रहे हैं। कारण: {reason_text}. "
-                   f"आप कतार में स्थान {queue_position} पर हैं.")
+        message = (
+            f"मानव ऑपरेटर से बात करने का आपका अनुरोध नोट कर लिया गया है। "
+            f"कारण: {reason_text}। यह डेमो आपको ऑपरेटर से नहीं जोड़ सकता "
+            f"और कतार की स्थिति नहीं दे सकता; कृपया आधिकारिक हेल्पलाइन "
+            f"या कार्यालय से संपर्क करें।"
+        )
 
     return HandoffResponse(
-        transferred=True,
+        transferred=False,
         message=message,
-        queue_position=queue_position,
+        queue_position=None,
     )
 
 

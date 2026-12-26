@@ -11,12 +11,13 @@ Three insight types:
 """
 
 import os
-from datetime import datetime
 
 import pandas as pd
 from dotenv import load_dotenv
 from openai import OpenAI
 from pinecone import Pinecone
+
+from dashboard.metrics import count_auth_outcomes, format_rate
 
 load_dotenv()
 
@@ -61,39 +62,63 @@ def generate_insights(df: pd.DataFrame, auth_df: pd.DataFrame = None) -> list[di
     if df.empty:
         return []
 
-    # Build metrics summary
-    total = len(df)
-    escalated = (df["intent"] == "escalate").sum()
-    escalation_rate = escalated / max(1, total) * 100
+    # Older schemas may lack newer analytics columns; treat a missing
+    # column as no data for that metric instead of crashing the page.
+    df = df.copy()
+    for column in ("intent", "response_time_ms", "rag_query", "rag_score"):
+        if column not in df.columns:
+            df[column] = pd.NA
 
-    avg_response = df["response_time_ms"].mean() if df["response_time_ms"].notna().any() else 0
+    # Build metrics summary. Every rate carries its n/denominator so
+    # the model (and any reader) can see the sample behind it.
+    total = len(df)
+    escalated = int((df["intent"] == "escalate").sum())
+
+    response_n = int(df["response_time_ms"].notna().sum())
+    avg_response_str = (
+        f"{df['response_time_ms'].mean():.0f}ms (n={response_n} of {total} requests)"
+        if response_n
+        else "N/A (0 timed requests)"
+    )
 
     # RAG metrics
     rag_df = df[df["rag_query"].notna() & (df["rag_query"] != "")]
-    low_rag = rag_df[rag_df["rag_score"] < 0.4] if not rag_df.empty else pd.DataFrame()
+    low_rag = rag_df[rag_df["rag_score"].fillna(1) < 0.4] if not rag_df.empty else pd.DataFrame()
 
     # Intent distribution
     intent_counts = df["intent"].value_counts().to_dict()
 
     # Node timing
-    classify_avg = df["intent_classify_ms"].mean() if "intent_classify_ms" in df.columns and df["intent_classify_ms"].notna().any() else None
+    classify_n = (
+        int(df["intent_classify_ms"].notna().sum())
+        if "intent_classify_ms" in df.columns
+        else 0
+    )
+    classify_avg_str = (
+        f"{df['intent_classify_ms'].mean():.0f}ms (n={classify_n} of {total} requests)"
+        if classify_n
+        else "N/A (0 timed requests)"
+    )
 
-    # Auth metrics
-    auth_fail_rate = 0
-    if auth_df is not None and not auth_df.empty:
-        total_auth = len(auth_df)
-        failures = (auth_df["result"] == "failure").sum()
-        auth_fail_rate = failures / max(1, total_auth) * 100
+    # Auth metrics: denominator is success + failure only. Handoff
+    # rows (result 'transferred') share this table but are not auth
+    # attempts; counting them would dilute the failure rate. This
+    # matches dashboard/app.py. Auth rows are all-time, not limited
+    # to the conversation date range selected in the sidebar.
+    auth_success = auth_failures = auth_other = 0
+    if auth_df is not None and not auth_df.empty and "result" in auth_df.columns:
+        auth_success, auth_failures, auth_other = count_auth_outcomes(auth_df["result"])
 
     metrics_summary = f"""
-CONVERSATION METRICS (last {total} requests):
+CONVERSATION METRICS (sample: {total} logged requests from the demo database;
+seed citizens are fictional, so do not generalise beyond this sample):
 - Total requests: {total}
-- Escalation rate: {escalation_rate:.1f}%
-- Avg response time: {avg_response:.0f}ms
-- Intent distribution: {intent_counts}
-- Intent classify avg: {classify_avg:.0f}ms (if available)
-- RAG queries: {len(rag_df)}, low score (<0.4): {len(low_rag)}
-- Auth failure rate: {auth_fail_rate:.0f}%
+- Escalation rate: {format_rate(escalated, total)}
+- Avg response time: {avg_response_str}
+- Intent distribution (counts of {total}): {intent_counts}
+- Intent classify avg: {classify_avg_str}
+- RAG low-score rate (<0.4): {format_rate(len(low_rag), len(rag_df))} of RAG queries
+- Auth failure rate (all-time audit rows): {format_rate(auth_failures, auth_success + auth_failures)}; {auth_other} non-auth row(s) such as handoffs excluded from the denominator
 """
 
     if not low_rag.empty:
@@ -117,7 +142,7 @@ CONVERSATION METRICS (last {total} requests):
 Given conversation metrics and ElevenLabs platform documentation, generate 3-5 actionable recommendations.
 
 Each recommendation must be:
-- SPECIFIC: reference actual metrics and thresholds
+- SPECIFIC: reference actual metrics with their n/denominator and thresholds; flag small samples instead of treating rates as population values
 - ACTIONABLE: say exactly what to change
 - PLATFORM-AWARE: leverage ElevenLabs features when relevant
 

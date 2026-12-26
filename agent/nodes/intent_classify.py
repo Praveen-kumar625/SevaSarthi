@@ -6,10 +6,10 @@ Returns one of the supported intent types, including edge cases.
 """
 
 from langchain_core.messages import SystemMessage
-from langchain_openai import ChatOpenAI
 
 from agent.state import AgentState, Intent
 from agent.logging_config import get_logger
+from agent.nodes.utils import get_llm
 
 logger = get_logger(__name__)
 
@@ -25,10 +25,10 @@ Analyze the user's latest message and classify their intent into exactly ONE of 
 - faq: User has a general question about services, requirements, procedures, OR any of the following edge cases:
   - User refuses to provide identity ("main apni pehchan nahi dena chahta", "I don't want to give my ID")
   - User asks about someone else's application ("mere dost ka application", "my friend's application")
-  - User provides only partial ID information ("sonu 901 ile bitiyor", "last digits are 901")
-  - User asks if you are a robot/AI ("sen robot musun?", "are you a real person?")
+  - User provides only partial ID information ("aakhri ank 901 hain", "last digits are 901")
+  - User asks if you are a robot/AI ("kya tum robot ho?", "are you a real person?")
   - User references a previous call ("pichli baar jab maine call kiya tha", "last time I called")
-  - User asks what you can do ("ne yapabilirsin?", "what can you help with?")
+  - User asks what you can do ("tum kya kar sakte ho?", "what can you help with?")
 - fee_inquiry: User asks about fees, costs, or payment methods
 - complaint: User wants to file a complaint or give negative feedback about a service experience
 - escalate: User explicitly wants to speak with a human operator, OR user is angry/abusive/using profanity
@@ -46,9 +46,6 @@ Important rules:
 
 Respond with ONLY the intent name, nothing else."""
 
-_llm = ChatOpenAI(model="gpt-4o", temperature=0)
-
-
 def intent_classify(state: AgentState) -> dict:
     """Classify the caller's intent from conversation context."""
     messages = state.get("messages", [])
@@ -62,13 +59,23 @@ def intent_classify(state: AgentState) -> dict:
     _start = _time.time()
 
     conv_messages = [m for m in messages if not isinstance(m, SystemMessage)]
-    response = _llm.invoke([
-        SystemMessage(content=INTENT_SYSTEM_PROMPT),
-        *conv_messages,
-    ])
+    try:
+        response = get_llm(temperature=0).invoke([
+            SystemMessage(content=INTENT_SYSTEM_PROMPT),
+            *conv_messages,
+        ])
+        raw_content = response.content
+    except Exception as e:
+        # A classifier outage must not end the citizen's turn: faq is
+        # the same safe default used for an unrecognised intent below,
+        # and faq_answer has its own no-information fallback.
+        logger.warning(f"Intent classify failed, defaulting to faq: {type(e).__name__}")
+        raw_content = ""
+    if not isinstance(raw_content, str):
+        raw_content = ""
 
     _elapsed = int((_time.time() - _start) * 1000)
-    raw_intent = response.content.strip().lower()
+    raw_intent = raw_content.strip().lower()
 
     valid_intents: list[Intent] = [
         "status_check", "appointment_book", "appointment_list",
