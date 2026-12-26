@@ -224,7 +224,7 @@ Decisions: [docs/DECISIONS.md](docs/DECISIONS.md)
 | **Backend** — FastAPI | Mock government services: status, appointments with conflict checks, documents, catalogue; 23 fictional seed citizens |
 | **Dashboard** — Streamlit | 9 pages: overview, intents, auth and language, knowledge gaps, flows, node details, health, AI insights, logs; rates show n/denominator; `DASHBOARD_PASSWORD` gate when set, visible warning when unset |
 | **Phone entry** — Twilio | Optional personalisation webhook for inbound calls routed through ElevenLabs; a real number and voice setup are not part of this repo |
-| **Citizen chat** — browser | Hindi/English chat with shortcuts, editable mic transcript, voice reply, retry; optional BYOK: the citizen's own OpenAI key stays in their browser, is sent only as a request header, and is never stored or logged on the server ([docs/BYOK.md](docs/BYOK.md)) |
+| **Citizen chat** — browser | Hindi/English chat with shortcuts, editable mic transcript, voice reply, retry; optional BYOK: the citizen's own provider key (OpenAI/Gemini/Claude/OpenRouter/DeepSeek/Groq, or an Azure/OpenAI-compatible/Ollama endpoint) stays in their browser, is sent only as request headers, and is never stored or logged on the server ([docs/BYOK.md](docs/BYOK.md)) |
 
 ### Graceful degradation
 
@@ -374,8 +374,10 @@ SevaSarthi/
 - The ElevenLabs backup model is not set by the deploy script.
 - Knowledge-base fees and working hours are not verified against
   official sources yet.
-- BYOK covers browser chat with an OpenAI key only — not the voice
-  path, not other providers, no user-chosen model.
+- BYOK covers browser chat only — not the voice path. Custom
+  endpoints (Azure/OpenAI-compatible/Ollama) must be public https;
+  a localhost endpoint on the citizen's own computer cannot be
+  reached from the public server.
 
 Demo flow, screenshot list and jury answers:
 [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md).

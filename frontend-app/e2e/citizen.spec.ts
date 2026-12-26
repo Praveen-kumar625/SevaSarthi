@@ -157,6 +157,35 @@ test('BYOK provider + key masked, sent as headers only, and clearable', async ({
   await expect(page.getByText(/No key saved/)).toBeVisible();
 });
 
+test('BYOK Ollama endpoint + model without a key, sent as headers only', async ({ page }) => {
+  const seen: Record<string, string> = {};
+  let seenBody = '';
+  await page.route('**/v1/chat/completions', async (route) => {
+    Object.assign(seen, route.request().headers());
+    seenBody = route.request().postData() ?? '';
+    await route.fulfill({ status: 200, contentType: 'text/event-stream', body: sseBody('Theek hai ji.') });
+  });
+  await page.goto('/');
+  await page.getByText(/Use your own API key/).click();
+  await page.getByLabel(/AI provider/).selectOption('ollama');
+  // Honest localhost warning is shown for custom endpoints.
+  await expect(page.getByText(/localhost/)).toBeVisible();
+  await page.getByLabel(/Endpoint base URL/).fill('https://ollama.example.com/v1');
+  await page.getByLabel(/Model \(optional\)/).fill('gemma3:4b');
+  await page.getByRole('button', { name: 'Save key' }).click();
+  await expect(page.getByText(/ollama\.example\.com/).first()).toBeVisible();
+  await page.getByRole('textbox', { name: 'Your question' }).fill('Namaste');
+  await page.getByRole('button', { name: 'Send' }).click();
+  await expect(page.getByRole('log').getByText(/Theek hai ji/)).toBeVisible();
+  expect(seen['x-user-api-provider']).toBe('ollama');
+  expect(seen['x-user-api-base-url']).toBe('https://ollama.example.com/v1');
+  expect(seen['x-user-api-model']).toBe('gemma3:4b');
+  expect(seen['x-user-api-key']).toBeUndefined();
+  expect(seenBody).not.toContain('ollama.example.com');
+  await page.getByRole('button', { name: 'Clear key' }).click();
+  await expect(page.getByText(/No key saved/)).toBeVisible();
+});
+
 test('final answer is announced and bubbles carry speaker + lang', async ({ page }) => {
   await mockChat(page, 'Jawab taiyaar hai ji.');
   await page.goto('/');

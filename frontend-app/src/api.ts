@@ -21,7 +21,7 @@ export class TimeoutError extends Error {
   }
 }
 
-/** The server rejected the saved BYOK key's format (HTTP 422). */
+/** The server rejected the saved BYOK settings (HTTP 422). */
 export class ByokKeyError extends Error {
   constructor() {
     super('byok-key');
@@ -71,8 +71,9 @@ export async function streamChat(
   try {
     res = await fetch(`${API_BASE}/v1/chat/completions`, {
       method: 'POST',
-      // BYOK: the citizen's own key + provider ride only on this
-      // request's headers — never in the body or chat history.
+      // BYOK: the citizen's own key + provider (plus endpoint/model
+      // for custom providers) ride only on this request's headers —
+      // never in the body or chat history.
       headers: { 'Content-Type': 'application/json', ...byokHeaders(loadByok()) },
       body: JSON.stringify({
         messages: history.slice(-20),
